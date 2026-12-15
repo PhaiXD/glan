@@ -47,8 +47,12 @@ export async function verifySessionToken(token: string | undefined): Promise<boo
   return safeEqual(sig, await hmac(expStr));
 }
 
+export function isPasscodeEnabled(): boolean {
+  return Boolean((process.env.APP_PASSCODE_SHA256 || "").trim());
+}
+
 export async function checkPasscode(passcode: string): Promise<boolean> {
   const expected = (process.env.APP_PASSCODE_SHA256 || "").trim().toLowerCase();
-  if (!expected) return false;
+  if (!expected) return true;
   return safeEqual(await sha256Hex(passcode), expected);
 }

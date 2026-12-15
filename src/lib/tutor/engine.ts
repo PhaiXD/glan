@@ -730,22 +730,22 @@ async function runTutorModelTurn(opts: {
     }
   }
 
-  // If the model emitted ONLY a whiteboard_draw tool call with no prose, do one short follow-up so the student gets an explanation
-  if (!fullText.trim() && allBoardActions.length > 0 && !createdCheck) {
+  // If the model emitted ONLY a whiteboard_draw tool call with no prose, get a brief explanation
+  if (!fullText.trim() && allBoardActions.length > 0) {
     const { response } = await generate({
       tier: "fast",
       thinking: "minimal",
       contents: [
         ...opts.contents,
-        { role: "model", parts: [{ text: "(Drew diagram on the whiteboard.)" }] },
+        { role: "model", parts: [{ text: "(Drew visual diagram on the whiteboard.)" }] },
         {
           role: "user",
           parts: [
             {
               text:
                 opts.lang === "th"
-                  ? "ช่วยอธิบายสิ่งที่เพิ่งวาดบนไวท์บอร์ดสั้น ๆ แล้วถามคำถามต่อได้เลย"
-                  : "Now briefly explain what you drew on the whiteboard and continue guiding me.",
+                  ? "อธิบายสิ่งที่วาดบนไวท์บอร์ดสั้น ๆ เพื่อสอนแนวคิดหลักนี้"
+                  : "Briefly explain what you drew on the whiteboard to teach this concept.",
             },
           ],
         },
@@ -755,6 +755,80 @@ async function runTutorModelTurn(opts: {
     fullText = (response.text || "").trim();
     if (!shouldBufferForLeakGuard && fullText) {
       opts.emit({ type: "delta", text: fullText });
+    }
+  }
+
+  // Guarantee active-recall gatekeeping: if teaching a checkpoint and no check was opened yet, create one!
+  if (opts.allowCheckTool && opts.checkpointId && !createdCheck) {
+    const { response } = await generate({
+      tier: "fast",
+      thinking: "low",
+      contents: [
+        ...opts.contents,
+        { role: "model", parts: [{ text: fullText || "(Explained concept on the whiteboard.)" }] },
+        {
+          role: "user",
+          parts: [
+            {
+              text:
+                opts.lang === "th"
+                  ? "เรียก ask_check_question เพื่อสร้างคำถามทดสอบความเข้าใจ (หรือโจทย์บนไวท์บอร์ด) จากสิ่งที่เพิ่งสอน"
+                  : "Call ask_check_question now with one focused active-recall check question (or whiteboard task) testing what you just taught.",
+            },
+          ],
+        },
+      ],
+      config: {
+        systemInstruction: opts.systemInstruction,
+        tools: [{ functionDeclarations: [ASK_CHECK_QUESTION_DECLARATION] }],
+        toolConfig: {
+          functionCallingConfig: {
+            mode: FunctionCallingConfigMode.ANY,
+            allowedFunctionNames: ["ask_check_question"],
+          },
+        },
+      },
+    });
+    const followCheck = response.functionCalls?.find((c) => c.name === "ask_check_question");
+    if (followCheck) {
+      const args = (followCheck.args || {}) as Record<string, unknown>;
+      const question = String(args.question || "").trim();
+      const expectedAnswer = String(args.expectedAnswer || "").trim();
+      const rubric = String(args.rubric || "").trim();
+      const mode = args.mode === "whiteboard" ? "whiteboard" : "text";
+      if (question && expectedAnswer) {
+        await db
+          .update(schema.checks)
+          .set({ status: "closed" })
+          .where(and(eq(schema.checks.notebookId, opts.notebookId), eq(schema.checks.status, "open")));
+        const checkId = newId();
+        const now = Date.now();
+        await db.insert(schema.checks).values({
+          id: checkId,
+          notebookId: opts.notebookId,
+          checkpointId: opts.checkpointId,
+          purpose: "gate",
+          question,
+          expectedAnswer,
+          rubric: rubric || expectedAnswer,
+          mode,
+          status: "open",
+          attempts: 0,
+          hintLevel: 0,
+          createdAt: now,
+        });
+        createdCheck = {
+          id: checkId,
+          checkpointId: opts.checkpointId,
+          purpose: "gate",
+          question,
+          mode,
+          status: "open",
+          attempts: 0,
+          hintLevel: 0,
+          createdAt: now,
+        };
+      }
     }
   }
 

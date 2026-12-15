@@ -3,20 +3,31 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Plus, BookOpen, Trash2, Pencil, Lock, Check, X, FileText, CheckCircle2 } from "lucide-react";
+import { Plus, BookOpen, Trash2, Pencil, Lock, Check, X, FileText, CheckCircle2, Settings, KeyRound } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { LangSwitch } from "@/components/ui/LangSwitch";
+import { SettingsModal } from "@/components/settings/SettingsModal";
 import type { NotebookSummary } from "@/lib/types";
 
 const EMOJIS = ["📘", "🧮", "🧪", "⚡", "💻", "🧬", "📐", "🌍", "🧠", "🎨"];
 
-export function NotebookGrid({ initial }: { initial: NotebookSummary[] }) {
+export function NotebookGrid({
+  initial,
+  passcodeEnabled = false,
+  initialHasKey = true,
+}: {
+  initial: NotebookSummary[];
+  passcodeEnabled?: boolean;
+  initialHasKey?: boolean;
+}) {
   const { t, locale } = useI18n();
   const router = useRouter();
   const [notebooks, setNotebooks] = useState<NotebookSummary[]>(initial);
   const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  const [hasKey, setHasKey] = useState(initialHasKey);
 
   async function createNotebook() {
     if (creating) return;
@@ -85,18 +96,45 @@ export function NotebookGrid({ initial }: { initial: NotebookSummary[] }) {
             <LangSwitch />
             <button
               type="button"
-              onClick={logout}
-              title={t("home.logout")}
-              className="h-9 px-3 rounded-full border border-line bg-panel text-muted hover:text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              onClick={() => setShowSettings(true)}
+              title={t("settings.title")}
+              className="relative h-9 px-3 rounded-full border border-line bg-panel text-muted hover:text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Lock className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t("home.logout")}</span>
+              <Settings className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t("settings.apiKey")}</span>
+              {!hasKey && <span className="w-2 h-2 rounded-full bg-warn absolute -top-0.5 -right-0.5" />}
             </button>
+            {passcodeEnabled && (
+              <button
+                type="button"
+                onClick={logout}
+                title={t("home.logout")}
+                className="h-9 px-3 rounded-full border border-line bg-panel text-muted hover:text-ink text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{t("home.logout")}</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-5 py-8">
+        {!hasKey && (
+          <div className="mb-6 rounded-2xl border border-warn/30 bg-warn-soft/60 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-warn font-medium">
+              <KeyRound className="w-4 h-4 shrink-0" />
+              <span>{t("settings.needsKeyBanner")}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="h-9 px-3.5 rounded-xl bg-warn text-white text-xs font-medium hover:opacity-95 cursor-pointer"
+            >
+              {t("settings.apiKey")}
+            </button>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-4 mb-6">
           <h1 className="text-2xl font-semibold tracking-tight text-ink">{t("home.title")}</h1>
           <button
@@ -226,6 +264,13 @@ export function NotebookGrid({ initial }: { initial: NotebookSummary[] }) {
           </div>
         )}
       </main>
+
+      {showSettings && (
+        <SettingsModal
+          onClose={() => setShowSettings(false)}
+          onUpdated={(ok) => setHasKey(ok)}
+        />
+      )}
     </div>
   );
 }

@@ -117,7 +117,7 @@ Rules:
     contents,
     schema: SYLLABUS_SCHEMA,
     config: { systemInstruction },
-    timeoutMs: 120_000,
+    timeoutMs: 45_000,
   });
 
   const validIds = new Set(sections.map((s) => s.id));

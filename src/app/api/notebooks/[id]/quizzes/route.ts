@@ -110,53 +110,60 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 - Give extra weight to any checkpoint marked SKIPPED.
 - Ensure every mcq correctAnswer matches one of the 4 options EXACTLY.`;
 
-  const { data } = await generateJson<{
-    title: string;
-    questions: Omit<QuizQuestion, "id">[];
-  }>({
-    tier: "fast",
-    thinking: "low",
-    contents: [
-      {
-        role: "user",
-        parts: [
-          {
-            text: `Create a ${parsed.data.count}-question quiz (scope: ${parsed.data.scope}).\n\nCheckpoints:\n${cpBlock || "(none)"}\n\nSource material:\n${srcBlock}`,
-          },
-        ],
-      },
-    ],
-    schema: QUIZ_SCHEMA,
-    config: { systemInstruction },
-  });
+  try {
+    const { data } = await generateJson<{
+      title: string;
+      questions: Omit<QuizQuestion, "id">[];
+    }>({
+      tier: "fast",
+      thinking: "low",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Create a ${parsed.data.count}-question quiz (scope: ${parsed.data.scope}).\n\nCheckpoints:\n${cpBlock || "(none)"}\n\nSource material:\n${srcBlock}`,
+            },
+          ],
+        },
+      ],
+      schema: QUIZ_SCHEMA,
+      config: { systemInstruction },
+    });
 
-  const validCpIds = new Set(cps.map((c) => c.id));
-  const questions: QuizQuestion[] = (data.questions || [])
-    .filter((q) => q.question && q.correctAnswer)
-    .slice(0, 12)
-    .map((q) => ({
+    const validCpIds = new Set(cps.map((c) => c.id));
+    const questions: QuizQuestion[] = (data.questions || [])
+      .filter((q) => q.question && q.correctAnswer)
+      .slice(0, 12)
+      .map((q) => ({
+        id: newId(),
+        type: q.type === "short" ? "short" : "mcq",
+        question: q.question.trim(),
+        options: q.type === "mcq" && Array.isArray(q.options) && q.options.length >= 2 ? q.options.map(String) : undefined,
+        correctAnswer: q.correctAnswer.trim(),
+        explanation: (q.explanation || "").trim(),
+        checkpointId: q.checkpointId && validCpIds.has(q.checkpointId) ? q.checkpointId : null,
+      }));
+
+    if (questions.length === 0) {
+      return NextResponse.json({ error: "Could not generate quiz questions." }, { status: 500 });
+    }
+
+    const quiz = {
       id: newId(),
-      type: q.type === "short" ? "short" : "mcq",
-      question: q.question.trim(),
-      options: q.type === "mcq" && Array.isArray(q.options) && q.options.length >= 2 ? q.options.map(String) : undefined,
-      correctAnswer: q.correctAnswer.trim(),
-      explanation: (q.explanation || "").trim(),
-      checkpointId: q.checkpointId && validCpIds.has(q.checkpointId) ? q.checkpointId : null,
-    }));
+      notebookId,
+      scope: parsed.data.scope,
+      title: (data.title || "Practice Quiz").trim(),
+      questions,
+      createdAt: Date.now(),
+    };
 
-  if (questions.length === 0) {
-    return NextResponse.json({ error: "Could not generate quiz questions." }, { status: 500 });
+    await db.insert(schema.quizzes).values(quiz);
+    return NextResponse.json({ quiz }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: (err as Error)?.message || "Could not generate quiz right now." },
+      { status: 503 },
+    );
   }
-
-  const quiz = {
-    id: newId(),
-    notebookId,
-    scope: parsed.data.scope,
-    title: (data.title || "Practice Quiz").trim(),
-    questions,
-    createdAt: Date.now(),
-  };
-
-  await db.insert(schema.quizzes).values(quiz);
-  return NextResponse.json({ quiz }, { status: 201 });
 }

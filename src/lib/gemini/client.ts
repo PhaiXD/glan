@@ -5,45 +5,59 @@ import {
   type GenerateContentConfig,
   type GenerateContentResponse,
 } from "@google/genai";
+import { resolveGeminiConfig } from "./config";
 
 /**
  * Model router.
- * Each task has a tier; each tier maps to a comma-separated fallback chain in env.
- * On 429 / 5xx / timeout the next model in the chain is tried.
+ * Reads the Gemini API key & model chains dynamically from device cookie -> Turso settings -> env.
+ * On 404 / 429 / 5xx / timeout the next model in the chain is tried.
  */
 export type Tier = "fast" | "instant" | "deep" | "syllabus";
 export type Thinking = "minimal" | "low" | "medium" | "high";
 
-const DEFAULT_CHAINS: Record<Tier, string> = {
-  fast: "gemini-3-flash-preview,gemini-3.5-flash-lite",
-  instant: "gemini-3.5-flash-lite,gemini-3-flash-preview",
-  deep: "gemini-3-flash-preview,gemini-3.5-flash-lite",
-  syllabus: "gemini-3-flash-preview,gemini-3.8-flash",
-};
-
-const ENV_KEYS: Record<Tier, string> = {
-  fast: "MODEL_FAST",
-  instant: "MODEL_INSTANT",
-  deep: "MODEL_DEEP",
-  syllabus: "MODEL_SYLLABUS",
-};
-
-export function modelChain(tier: Tier): string[] {
-  const raw = process.env[ENV_KEYS[tier]] || DEFAULT_CHAINS[tier];
-  return raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+export class MissingApiKeyError extends Error {
+  constructor() {
+    super("No Gemini API key configured. Open Settings (⚙) to add your API key.");
+    this.name = "MissingApiKeyError";
+  }
 }
 
-let _ai: GoogleGenAI | null = null;
-export function ai(): GoogleGenAI {
-  if (!_ai) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) throw new Error("GEMINI_API_KEY is not set");
-    _ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1beta" } });
+export class AIUnavailableError extends Error {
+  constructor(public causes: string[]) {
+    super("All models are busy right now. Please try again in a moment.");
+    this.name = "AIUnavailableError";
   }
-  return _ai;
+}
+
+const clientCache = new Map<string, GoogleGenAI>();
+
+export async function getAiClient(): Promise<{ client: GoogleGenAI; chains: Record<Tier, string[]> }> {
+  const cfg = await resolveGeminiConfig();
+  if (!cfg.apiKey) {
+    throw new MissingApiKeyError();
+  }
+  let client = clientCache.get(cfg.apiKey);
+  if (!client) {
+    client = new GoogleGenAI({ apiKey: cfg.apiKey, httpOptions: { apiVersion: "v1beta" } });
+    // Keep cache bounded
+    if (clientCache.size > 12) clientCache.clear();
+    clientCache.set(cfg.apiKey, client);
+  }
+  const split = (s: string) =>
+    s
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+
+  return {
+    client,
+    chains: {
+      fast: split(cfg.models.fast),
+      instant: split(cfg.models.instant),
+      deep: split(cfg.models.deep),
+      syllabus: split(cfg.models.syllabus),
+    },
+  };
 }
 
 function isRetryable(err: unknown): boolean {
@@ -66,7 +80,6 @@ const THINKING_MAP: Record<Thinking, ThinkingLevel> = {
 
 function thinkingConfig(model: string, thinking?: Thinking): GenerateContentConfig["thinkingConfig"] {
   if (!thinking) return undefined;
-  // Flash-Lite models may not support every level; LOW is safe.
   if (/lite/i.test(model) && (thinking === "high" || thinking === "medium")) {
     return { thinkingLevel: ThinkingLevel.LOW };
   }
@@ -78,14 +91,7 @@ export interface CallOptions {
   contents: Content[] | string;
   config?: GenerateContentConfig;
   thinking?: Thinking;
-  /** Per-attempt timeout in ms (default 90s). */
   timeoutMs?: number;
-}
-
-export class AIUnavailableError extends Error {
-  constructor(public causes: string[]) {
-    super("All models are busy right now. Please try again in a moment.");
-  }
 }
 
 function withTimeout(config: GenerateContentConfig | undefined, timeoutMs: number): GenerateContentConfig {
@@ -94,15 +100,17 @@ function withTimeout(config: GenerateContentConfig | undefined, timeoutMs: numbe
 
 /** Non-streaming call with fallback chain. */
 export async function generate(opts: CallOptions): Promise<{ response: GenerateContentResponse; model: string }> {
+  const { client, chains } = await getAiClient();
+  const defaultTimeout = opts.tier === "syllabus" ? 45_000 : opts.tier === "deep" ? 45_000 : 30_000;
   const causes: string[] = [];
-  for (const model of modelChain(opts.tier)) {
+  for (const model of chains[opts.tier]) {
     try {
-      const response = await ai().models.generateContent({
+      const response = await client.models.generateContent({
         model,
         contents: opts.contents,
         config: withTimeout(
           { ...opts.config, thinkingConfig: opts.config?.thinkingConfig ?? thinkingConfig(model, opts.thinking) },
-          opts.timeoutMs ?? 90_000,
+          opts.timeoutMs ?? defaultTimeout,
         ),
       });
       return { response, model };
@@ -140,21 +148,22 @@ function stripFences(s: string): string {
 
 /**
  * Streaming call with fallback. Fallback only happens if the failure occurs
- * before the first chunk arrives (so the user never sees a mixed answer).
+ * before the first chunk arrives.
  */
 export async function* generateStream(
   opts: CallOptions,
 ): AsyncGenerator<{ chunk: GenerateContentResponse; model: string }> {
+  const { client, chains } = await getAiClient();
   const causes: string[] = [];
-  for (const model of modelChain(opts.tier)) {
+  for (const model of chains[opts.tier]) {
     let started = false;
     try {
-      const stream = await ai().models.generateContentStream({
+      const stream = await client.models.generateContentStream({
         model,
         contents: opts.contents,
         config: withTimeout(
           { ...opts.config, thinkingConfig: opts.config?.thinkingConfig ?? thinkingConfig(model, opts.thinking) },
-          opts.timeoutMs ?? 120_000,
+          opts.timeoutMs ?? 60_000,
         ),
       });
       for await (const chunk of stream) {

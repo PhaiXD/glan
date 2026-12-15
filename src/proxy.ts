@@ -1,9 +1,14 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
+import { isPasscodeEnabled, SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
 const PUBLIC_PATHS = ["/login", "/api/login", "/manifest.webmanifest", "/icon", "/apple-icon", "/favicon.ico"];
 
 export async function proxy(request: NextRequest) {
+  // Passcode lock is optional: when APP_PASSCODE_SHA256 is unset, GLAN is open directly.
+  if (!isPasscodeEnabled()) {
+    return NextResponse.next();
+  }
+
   const { pathname } = request.nextUrl;
   if (PUBLIC_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/") || pathname.startsWith(p + "?"))) {
     return NextResponse.next();

@@ -120,44 +120,51 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 - Give extra coverage to any checkpoints marked SKIPPED - HIGH PRIORITY.
 - Do not duplicate existing cards.`;
 
-  const { data } = await generateJson<{
-    cards: { front: string; back: string; checkpointId?: string }[];
-  }>({
-    tier: "fast",
-    thinking: "low",
-    contents: [
-      {
-        role: "user",
-        parts: [
-          {
-            text: `Generate ${count} new flashcards from this material:\n\n${contextText}${existingFronts ? `\n\nAvoid duplicating these existing fronts:\n- ${existingFronts}` : ""}`,
-          },
-        ],
-      },
-    ],
-    schema: CARDS_SCHEMA,
-    config: { systemInstruction },
-  });
+  try {
+    const { data } = await generateJson<{
+      cards: { front: string; back: string; checkpointId?: string }[];
+    }>({
+      tier: "fast",
+      thinking: "low",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Generate ${count} new flashcards from this material:\n\n${contextText}${existingFronts ? `\n\nAvoid duplicating these existing fronts:\n- ${existingFronts}` : ""}`,
+            },
+          ],
+        },
+      ],
+      schema: CARDS_SCHEMA,
+      config: { systemInstruction },
+    });
 
-  const validCpIds = new Set(cps.map((c) => c.id));
-  const inserted = (data.cards || [])
-    .filter((c) => c.front?.trim() && c.back?.trim())
-    .slice(0, 15)
-    .map((c) => ({
-      id: newId(),
-      notebookId,
-      checkpointId: c.checkpointId && validCpIds.has(c.checkpointId) ? c.checkpointId : null,
-      front: c.front.trim(),
-      back: c.back.trim(),
-      origin: "ai",
-      fsrs: createInitialFsrsState(now),
-      due: nowMs,
-      createdAt: nowMs,
-    }));
+    const validCpIds = new Set(cps.map((c) => c.id));
+    const inserted = (data.cards || [])
+      .filter((c) => c.front?.trim() && c.back?.trim())
+      .slice(0, 15)
+      .map((c) => ({
+        id: newId(),
+        notebookId,
+        checkpointId: c.checkpointId && validCpIds.has(c.checkpointId) ? c.checkpointId : null,
+        front: c.front.trim(),
+        back: c.back.trim(),
+        origin: "ai",
+        fsrs: createInitialFsrsState(now),
+        due: nowMs,
+        createdAt: nowMs,
+      }));
 
-  if (inserted.length > 0) {
-    await db.insert(schema.flashcards).values(inserted);
+    if (inserted.length > 0) {
+      await db.insert(schema.flashcards).values(inserted);
+    }
+
+    return NextResponse.json({ cards: inserted }, { status: 201 });
+  } catch (err) {
+    return NextResponse.json(
+      { error: (err as Error)?.message || "Could not generate flashcards right now." },
+      { status: 503 },
+    );
   }
-
-  return NextResponse.json({ cards: inserted }, { status: 201 });
 }

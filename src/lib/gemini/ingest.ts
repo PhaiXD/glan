@@ -1,5 +1,5 @@
 import { type Content, type Part } from "@google/genai";
-import { ai, generateJson } from "./client";
+import { getAiClient, generateJson } from "./client";
 
 export interface ExtractedSection {
   title: string;
@@ -136,8 +136,9 @@ export async function ingestBinarySource(opts: {
       },
     };
   } else {
+    const { client } = await getAiClient();
     const blob = new Blob([new Uint8Array(buffer)], { type: mime || "application/pdf" });
-    const uploaded = await ai().files.upload({
+    const uploaded = await client.files.upload({
       file: blob,
       config: { mimeType: mime || "application/pdf", displayName: name },
     });
@@ -178,7 +179,9 @@ export async function ingestBinarySource(opts: {
     return { sections, markdown: sectionsToMarkdown(sections), model };
   } finally {
     if (uploadedFileName) {
-      await ai().files.delete({ name: uploadedFileName }).catch(() => {});
+      await getAiClient()
+        .then(({ client }) => client.files.delete({ name: uploadedFileName! }))
+        .catch(() => {});
     }
   }
 }

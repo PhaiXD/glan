@@ -18,9 +18,11 @@ import {
   PenTool,
   Maximize2,
   Minimize2,
+  Settings,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { LangSwitch } from "@/components/ui/LangSwitch";
+import { SettingsModal } from "@/components/settings/SettingsModal";
 import { useWorkspace } from "./WorkspaceContext";
 import type { StudioTab } from "@/lib/types";
 
@@ -52,6 +54,7 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [floatingChatOpen, setFloatingChatOpen] = useState(false);
   const [isDesktop, setIsDesktop] = useState(true);
+  const [showSettings, setShowSettings] = useState(false);
 
   const leftRef = useRef<PanelImperativeHandle | null>(null);
   const rightRef = useRef<PanelImperativeHandle | null>(null);
@@ -307,6 +310,15 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
             value={data.notebook.language}
             onChange={(l) => updateNotebook({ language: l })}
           />
+
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            title={t("settings.title")}
+            className="w-9 h-9 rounded-full hover:bg-panel-2 flex items-center justify-center text-muted hover:text-ink cursor-pointer"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
         </div>
       </header>
 
@@ -366,6 +378,8 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
           </div>
         )}
       </div>
+
+      {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
     </div>
   );
 }

@@ -1,5 +1,7 @@
 import { desc, sql } from "drizzle-orm";
 import { getDb, schema } from "@/lib/db";
+import { isPasscodeEnabled } from "@/lib/auth";
+import { resolveGeminiConfig } from "@/lib/gemini/config";
 import { NotebookGrid } from "@/components/home/NotebookGrid";
 import type { NotebookSummary } from "@/lib/types";
 
@@ -44,5 +46,12 @@ export default async function HomePage() {
     };
   });
 
-  return <NotebookGrid initial={notebooks} />;
+  const geminiCfg = await resolveGeminiConfig();
+  return (
+    <NotebookGrid
+      initial={notebooks}
+      passcodeEnabled={isPasscodeEnabled()}
+      initialHasKey={Boolean(geminiCfg.apiKey)}
+    />
+  );
 }

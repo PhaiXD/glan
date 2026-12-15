@@ -29,7 +29,7 @@ A personal, iPad-first self-learning web app combining:
 ## Online Deployment (Vercel + Turso + Vercel Blob)
 
 1. Push this repository to GitHub and import it into **Vercel**.
-2. Create a free database on **Turso** and set `DATABASE_URL` (`libsql://...`) and `DATABASE_AUTH_TOKEN` in Vercel Environment Variables.
+2. Add your **Turso** `DATABASE_URL` (`libsql://...`) and `DATABASE_AUTH_TOKEN` in Vercel Environment Variables.
 3. Enable **Vercel Blob** storage in your Vercel project (`BLOB_READ_WRITE_TOKEN` is added automatically).
-4. Add `GEMINI_API_KEY` (use a fresh key!), `APP_PASSCODE_SHA256`, and `SESSION_SECRET` in Vercel Environment Variables.
-5. Deploy, open the URL in iPad Safari, and tap **Share → Add to Home Screen** for full-screen app mode.
+4. Deploy! Open your live URL, tap **Settings (⚙)** inside GLAN, and paste your **Gemini API key** (choose *All my devices* to sync via Turso, or *This device only* when letting a friend try it with their own key).
+5. On iPad Safari, tap **Share → Add to Home Screen** for full-screen app mode.
