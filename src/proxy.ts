@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isPasscodeEnabled, SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 
-const PUBLIC_PATHS = ["/login", "/api/login", "/manifest.webmanifest", "/icon", "/apple-icon", "/favicon.ico"];
+const PUBLIC_PATHS = ["/login", "/api/login", "/api/health", "/manifest.webmanifest", "/icon", "/apple-icon", "/favicon.ico"];
 
 export async function proxy(request: NextRequest) {
   // Passcode lock is optional: when APP_PASSCODE_SHA256 is unset, GLAN is open directly.
