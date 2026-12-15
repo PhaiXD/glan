@@ -1,0 +1,37 @@
+import type { Metadata, Viewport } from "next";
+import { Inter, Noto_Sans_Thai } from "next/font/google";
+import { cookies } from "next/headers";
+import "katex/dist/katex.min.css";
+import "./globals.css";
+import { LocaleProvider, LOCALE_COOKIE } from "@/lib/i18n/provider";
+import type { Locale } from "@/lib/i18n/messages";
+
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
+const thai = Noto_Sans_Thai({ variable: "--font-thai", subsets: ["thai"], weight: ["400", "500", "600", "700"] });
+
+export const metadata: Metadata = {
+  title: "GLAN — Guided Learning AI Notebook",
+  description: "Your personal Socratic AI tutor, roadmap and whiteboard.",
+  appleWebApp: { capable: true, title: "GLAN", statusBarStyle: "default" },
+  applicationName: "GLAN",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: "cover",
+  themeColor: "#f8fafd",
+};
+
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const store = await cookies();
+  const locale: Locale = store.get(LOCALE_COOKIE)?.value === "th" ? "th" : "en";
+  return (
+    <html lang={locale} className={`${inter.variable} ${thai.variable} h-full antialiased`}>
+      <body className="h-full">
+        <LocaleProvider initial={locale}>{children}</LocaleProvider>
+      </body>
+    </html>
+  );
+}

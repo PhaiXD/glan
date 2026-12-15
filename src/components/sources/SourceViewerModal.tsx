@@ -1,0 +1,34 @@
+"use client";
+
+import { X } from "lucide-react";
+import { Markdown } from "@/components/ui/Markdown";
+import type { SourceItem } from "@/lib/types";
+
+export function SourceViewerModal({ source, onClose }: { source: SourceItem; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4">
+      <div className="w-full max-w-2xl max-h-[85dvh] rounded-3xl bg-panel border border-line shadow-xl flex flex-col overflow-hidden">
+        <div className="px-5 py-4 border-b border-line flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="text-base font-semibold text-ink truncate">{source.name}</h2>
+            <p className="text-xs text-muted">{source.mime}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-9 h-9 rounded-full hover:bg-panel-2 flex items-center justify-center text-muted hover:text-ink cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto scroll-thin p-5 text-sm">
+          {source.markdown ? (
+            <Markdown content={source.markdown} />
+          ) : (
+            <p className="text-muted text-sm">{source.error || "No extracted content yet."}</p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
