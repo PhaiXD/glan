@@ -6,6 +6,8 @@ import Link from "next/link";
 import { Plus, BookOpen, Trash2, Pencil, Check, X, FileText, CheckCircle2, Settings, KeyRound } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { LangSwitch } from "@/components/ui/LangSwitch";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { DriveSyncPill } from "@/components/drive/DriveSyncPill";
 import {
@@ -29,6 +31,7 @@ export function NotebookGrid() {
   const [editTitle, setEditTitle] = useState("");
   const [showSettings, setShowSettings] = useState(false);
   const [hasKey, setHasKey] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState<LocalNotebook | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -68,8 +71,10 @@ export function NotebookGrid() {
     setNotebooks((prev) => prev.map((x) => (x.id === nb.id ? updated : x)));
   }
 
-  async function handleDelete(id: string) {
-    if (!window.confirm(t("home.deleteConfirm"))) return;
+  async function confirmDeleteNotebook() {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id;
+    setDeleteTarget(null);
     await deleteLocalNotebook(id);
     setNotebooks((prev) => prev.filter((n) => n.id !== id));
   }
@@ -90,6 +95,7 @@ export function NotebookGrid() {
 
           <div className="flex items-center gap-2">
             <DriveSyncPill onOpenSettings={() => setShowSettings(true)} />
+            <ThemeToggle />
             <LangSwitch />
             <button
               type="button"
@@ -183,7 +189,7 @@ export function NotebookGrid() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDelete(nb.id)}
+                          onClick={() => setDeleteTarget(nb)}
                           title={t("home.delete")}
                           className="w-9 h-9 rounded-full flex items-center justify-center text-muted hover:text-bad hover:bg-bad-soft cursor-pointer"
                         >
@@ -258,6 +264,18 @@ export function NotebookGrid() {
         <SettingsModal
           onClose={() => setShowSettings(false)}
           onUpdated={(ok) => setHasKey(ok)}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmModal
+          title={t("home.delete")}
+          message={t("home.deleteConfirm")}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
+          tone="danger"
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => void confirmDeleteNotebook()}
         />
       )}
     </div>

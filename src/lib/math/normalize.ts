@@ -4,7 +4,23 @@
  */
 
 const KNOWN_LATEX_CMD =
-  /\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|iint|oint|lim|log|ln|exp|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|cap|cup|setminus|subset|subseteq|supset|supseteq|in|notin|emptyset|varnothing|forall|exists|nexists|neg|lnot|land|lor|wedge|vee|implies|iff|Rightarrow|Leftarrow|Leftrightarrow|rightarrow|leftarrow|leftrightarrow|to|mapsto|cdot|times|div|pm|mp|leq|le|geq|ge|neq|ne|approx|equiv|sim|simeq|cong|propto|infty|partial|nabla|perp|parallel|angle|degree|circ|oplus|otimes|cdots|ldots|dots|therefore|because|alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega|mathbb|mathbf|mathrm|mathcal|text|overline|underline|hat|vec|bar|dot|binom|choose)\b/;
+  /\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|iint|oint|lim|log|ln|exp|sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|cap|cup|bigcap|bigcup|setminus|subset|subseteq|supset|supseteq|in|notin|emptyset|varnothing|forall|exists|nexists|neg|lnot|land|lor|wedge|vee|implies|iff|Rightarrow|Leftarrow|Leftrightarrow|rightarrow|leftarrow|leftrightarrow|to|mapsto|cdot|times|div|pm|mp|leq|le|geq|ge|neq|ne|approx|equiv|sim|simeq|cong|propto|infty|partial|nabla|perp|parallel|angle|degree|circ|oplus|otimes|cdots|ldots|dots|therefore|because|alpha|beta|gamma|delta|epsilon|varepsilon|zeta|eta|theta|vartheta|iota|kappa|lambda|mu|nu|xi|pi|rho|sigma|tau|upsilon|phi|varphi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Phi|Psi|Omega|mathbb|mathbf|mathrm|mathcal|text|overline|underline|hat|widehat|vec|overrightarrow|bar|dot|binom|choose)\b/;
+
+/**
+ * Repairs LaTeX commands corrupted when an LLM outputs single backslashes in JSON:
+ * - \b (0x08) in \bigcup, \beta, \binom, \bar, \begin, \bot, \bullet
+ * - \f (0x0C) in \frac, \forall, \flat
+ * - \t (0x09) in \times, \theta, \to, \tan, \text, \tau, \triangle, \therefore, \tilde, \tfrac
+ * - \r (0x0D) in \rightarrow, \right, \rho, \rangle, \rceil, \rfloor
+ */
+export function repairJsonControlLatex(input: string): string {
+  if (!input) return "";
+  return input
+    .replace(/\u0008(ig(?:cup|cap|oplus|otimes|vee|wedge|uplus|sqcup)|eta|inom|ar|egin|ot|ullet|mod|oldsymbol)\b/g, "\\b$1")
+    .replace(/\u000C(rac|orall|lat)\b/g, "\\f$1")
+    .replace(/\u0009(imes|heta|o|an|ext|au|riangle|herefore|ilde|frac|op|hicksim)\b/g, "\\t$1")
+    .replace(/\u000D(ightarrow|ight|ho|angle|ceil|floor|m)\b/g, "\\r$1");
+}
 
 /**
  * Strips accidentally echoed tool calls such as:
@@ -15,7 +31,6 @@ const KNOWN_LATEX_CMD =
 export function stripLeakedToolCalls(text: string): string {
   if (!text) return "";
 
-  // 1. Remove fenced code blocks that contain tool_code or our tool function names
   let out = text.replace(
     /```(?:tool_code|tool|python|py|json|js|ts|text)?\s*\n?[\s\S]*?```/gi,
     (block) => {
@@ -26,7 +41,6 @@ export function stripLeakedToolCalls(text: string): string {
     },
   );
 
-  // 2. Remove bare `ask_check_question(...)` or `whiteboard_draw(...)` calls using balanced parens
   out = removeBalancedCall(out, "ask_check_question");
   out = removeBalancedCall(out, "whiteboard_draw");
 
@@ -69,26 +83,20 @@ function removeBalancedCall(text: string, fnName: string): string {
 
 /**
  * Fixes common AI LaTeX quirks inside a math body:
- * - double-escaped backslashes from JSON (`\\cap` -> `\cap`, `\\{` -> `\{`)
- * - unescaped set literals (`{1, 2, 3}` -> `\{1, 2, 3\}`) so KaTeX renders braces instead of swallowing them!
+ * - repairs JSON control-char corruption (\b -> \bigcup, \f -> \frac, \t -> \times, \r -> \rightarrow)
+ * - double-escaped backslashes (`\\cap` -> `\cap`)
+ * - unescaped set literals (`{1, 2, 3}` -> `\{1, 2, 3\}`)
  */
 export function normalizeLatexBody(body: string): string {
-  let s = body.trim();
-  // Un-double escaped LaTeX commands (preserve explicit LaTeX linebreaks `\\` followed by space/newline/bracket)
+  let s = repairJsonControlLatex(body).trim();
   s = s.replace(/\\\\([a-zA-Z{}])/g, "\\$1");
-
-  // Escape unescaped set braces containing comma-separated items, e.g. A = {1, 2, 3} -> A = \{1, 2, 3\}
-  // Skips braces already escaped (`\{`) or immediately following a command like `\text{a, b}` or `\mathbf{...}`.
   s = s.replace(/(^|[^\\a-zA-Z])\{([^{}\\]*,[^{}\\]*)\}/g, "$1\\{$2\\}");
-
-  // Also handle empty set written literally as `{}` right after `=` or `\in` or `,`
   s = s.replace(/([=,\s])\{\}(?=$|[\s,.)])/g, "$1\\{\\}");
-
   return s;
 }
 
 function normalizeProseSegment(segment: string): string {
-  let s = segment;
+  let s = repairJsonControlLatex(segment);
 
   // 1. Convert \[ ... \] display math to $$ ... $$
   s = s.replace(/\\\[([\s\S]+?)\\\]/g, (_, inner: string) => `\n$$\n${normalizeLatexBody(inner)}\n$$\n`);
@@ -96,7 +104,7 @@ function normalizeProseSegment(segment: string): string {
   // 2. Convert \( ... \) inline math to $...$
   s = s.replace(/\\\(([\s\S]+?)\\\)/g, (_, inner: string) => `$${normalizeLatexBody(inner)}$`);
 
-  // 3. Normalize existing $$...$$ blocks and protect them with placeholders
+  // 3. Protect inline code & normalized math spans
   const slots: string[] = [];
   const protect = (val: string) => {
     const idx = slots.length;
@@ -104,35 +112,26 @@ function normalizeProseSegment(segment: string): string {
     return `\uE000MATH${idx}\uE001`;
   };
 
-  // Protect inline code spans (`...`) first so code isn't touched
   s = s.replace(/`[^`\n]+`/g, (m) => protect(m));
 
-  // Normalize display $$...$$
   s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, inner: string) =>
     protect(`\n$$\n${normalizeLatexBody(inner)}\n$$\n`),
   );
 
-  // Normalize inline $...$ (trimming accidental spaces like `$ A \cap B $` so remark-math always parses it)
-  // Avoids matching plain currency like "$5 and $10" by requiring no space immediately after $ unless content has LaTeX/math operators.
   s = s.replace(/\$([^$\n]+?)\$/g, (full, inner: string) => {
     const trimmed = inner.trim();
     if (!trimmed) return full;
-    // If it starts with a digit and has spaces and no LaTeX/math operators, treat as currency (e.g., "$5 and $10")
     const looksLikeCurrency =
       /^\d+(?:[.,]\d+)?\s+[a-zA-Z]/.test(trimmed) && !/[\\^_=+\-*/<>|{}]/.test(trimmed);
     if (looksLikeCurrency) return full;
     return protect(`$${normalizeLatexBody(trimmed)}$`);
   });
 
-  // 4. Catch bare unwrapped LaTeX commands in prose (e.g. "A \cap B", "\frac{1}{2}", "\emptyset")
-  // Un-double any stray `\\cap` first in bare prose
+  // 4. Catch bare unwrapped LaTeX commands in prose (e.g. "A \cap B", "f(x) = \sin x", "\emptyset")
   s = s.replace(/\\\\([a-zA-Z]+)/g, "\\$1");
 
   if (KNOWN_LATEX_CMD.test(s)) {
-    // Wrap compact math expressions containing a known LaTeX command without swallowing surrounding English words.
-    // Left operand: optional single math variable/number/paren like "A ", "x_1 ", "(A) "
-    // Right continuation: math operators, single-letter vars, numbers, braced args, or chained \commands
-    const leftAtom = `(?:(?:\\([A-Za-z0-9_^{}\\s,+\\-*/=]+\\)|[A-Za-z](?:_[A-Za-z0-9]+|\\^[A-Za-z0-9]+)?'?)\\s+)`;
+    const leftAtom = `(?:(?:[A-Za-z]\\([A-Za-z0-9,\\s]+\\)|\\([A-Za-z0-9_^{}\\s,+\\-*/=]+\\)|[A-Za-z](?:_[A-Za-z0-9]+|\\^[A-Za-z0-9]+)?'?)\\s*(?:=\\s*)?)`;
     const cmdAtom = `\\\\[a-zA-Z]+(?:\\{[^{}]*\\})*`;
     const rightAtom = `(?:\\s*(?:[=<>+\\-*/^_(),|]|${cmdAtom}|\\{[^{}]*\\}|\\b[A-Za-z](?:_[A-Za-z0-9]+|\\^[A-Za-z0-9]+)?'?\\b|\\b\\d+(?:\\.\\d+)?\\b))`;
     const bareMathRe = new RegExp(`(?:^|(?<=\\s|\\(|:))(${leftAtom}?${cmdAtom}${rightAtom}*)`, "g");
@@ -143,11 +142,24 @@ function normalizeProseSegment(segment: string): string {
       const trailingPunct = candidate.trim().slice(core.length);
       const trailingSpace = candidate.match(/\s*$/)?.[0] ?? "";
       if (!core) return candidate;
-      return `$${normalizeLatexBody(core)}$${trailingPunct}${trailingSpace}`;
+      return protect(`$${normalizeLatexBody(core)}$`) + trailingPunct + trailingSpace;
     });
   }
 
-  // Restore protected slots
+  // 5. Catch bare unwrapped exponent equations/terms like "f(x) = x^3", "f(x) = e^x", "x^2 + 1"
+  if (s.includes("^")) {
+    const barePowRe =
+      /(?:^|(?<=\s|\(|:))((?:[A-Za-z]\([A-Za-z0-9,\s]+\)\s*=\s*)?(?:[A-Za-z0-9()]+(?:\^(?:\{[^{}]+\}|-?[A-Za-z0-9]+)))(?:\s*[+\-*/=]\s*(?:[A-Za-z0-9()]+(?:\^(?:\{[^{}]+\}|-?[A-Za-z0-9]+))?))*)/g;
+    s = s.replace(barePowRe, (candidate) => {
+      if (!candidate.includes("^")) return candidate;
+      const core = candidate.trim().replace(/[.,;:!?]+$/, "");
+      const trailingPunct = candidate.trim().slice(core.length);
+      const trailingSpace = candidate.match(/\s*$/)?.[0] ?? "";
+      if (!core) return candidate;
+      return protect(`$${normalizeLatexBody(core)}$`) + trailingPunct + trailingSpace;
+    });
+  }
+
   return s.replace(/\uE000MATH(\d+)\uE001/g, (_, idx: string) => slots[Number(idx)] ?? "");
 }
 
@@ -159,7 +171,6 @@ export function normalizeMathMarkdown(raw: string): string {
   const cleaned = stripLeakedToolCalls(raw);
   if (!cleaned) return "";
 
-  // Preserve real fenced code blocks verbatim; normalize everything outside them
   const parts = cleaned.split(/(```[\s\S]*?```)/g);
   return parts
     .map((part) => (part.startsWith("```") && part.endsWith("```") ? part : normalizeProseSegment(part)))

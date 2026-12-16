@@ -37,4 +37,17 @@ describe("math & tool-call sanitizer", () => {
   it("un-doubles JSON-escaped backslashes inside math", () => {
     assert.equal(normalizeMathMarkdown("Compute $A \\\\cap B$ and $\\\\frac{1}{2}$."), "Compute $A \\cap B$ and $\\frac{1}{2}$.");
   });
+
+  it("repairs JSON control-character LaTeX corruption (\\b in \\bigcup, \\f in \\frac, \\t in \\times, \\r in \\rightarrow)", () => {
+    const corrupted = "What does the union $A \u0008igcup B$ and $\u000Crac{1}{2} \u0009imes x \u000Dightarrow y$ represent?";
+    const fixed = normalizeMathMarkdown(corrupted);
+    assert.ok(fixed.includes("$A \\bigcup B$"));
+    assert.ok(fixed.includes("$\\frac{1}{2} \\times x \\rightarrow y$"));
+  });
+
+  it("wraps bare math function options like f(x) = x^3, f(x) = \\sin x, and f(x) = e^x", () => {
+    assert.equal(normalizeMathMarkdown("f(x) = x^3"), "$f(x) = x^3$");
+    assert.equal(normalizeMathMarkdown("f(x) = \\sin x"), "$f(x) = \\sin x$");
+    assert.equal(normalizeMathMarkdown("f(x) = e^x"), "$f(x) = e^x$");
+  });
 });

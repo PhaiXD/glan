@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { LangSwitch } from "@/components/ui/LangSwitch";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import { DriveSyncPill } from "@/components/drive/DriveSyncPill";
 import { useWorkspace } from "./WorkspaceContext";
@@ -307,6 +308,7 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
           )}
 
           <DriveSyncPill onOpenSettings={() => setShowSettings(true)} />
+          <ThemeToggle />
 
           {/* Tutor language toggle (synced to notebook) */}
           <LangSwitch

@@ -1,7 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { Sparkles, Loader2, CheckCircle2, XCircle, RotateCcw, ArrowRight } from "lucide-react";
+import {
+  Sparkles,
+  Loader2,
+  CheckCircle2,
+  XCircle,
+  RotateCcw,
+  ArrowRight,
+  ArrowLeft,
+  PenTool,
+  CheckSquare,
+  Square,
+} from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { Markdown } from "@/components/ui/Markdown";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
@@ -9,24 +20,29 @@ import { aiHeaders } from "@/lib/local/aiFetch";
 import { clientId } from "@/lib/local/db";
 import type { LocalQuiz, LocalQuizAttempt } from "@/lib/local/types";
 import type { ChatMessage } from "@/lib/types";
+import { QuizScratchpad, type ScratchStroke } from "./QuizScratchpad";
 
 function norm(s: string): string {
   return s.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
 export function QuizPanel() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { notebook, mutateNotebook } = useWorkspace();
 
   const [generating, setGenerating] = useState(false);
   const [scope, setScope] = useState<"checkpoint" | "module" | "all">("all");
   const [count, setCount] = useState(5);
+  const [selectedCpIds, setSelectedCpIds] = useState<string[]>([]);
+  const [useCustomPick, setUseCustomPick] = useState(false);
   const [error, setError] = useState("");
 
   const [activeQuiz, setActiveQuiz] = useState<LocalQuiz | null>(null);
   const [qIdx, setQIdx] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  const [showScratch, setShowScratch] = useState(false);
+  const [scratchByQ, setScratchByQ] = useState<Record<string, ScratchStroke[]>>({});
   const [submitting, setSubmitting] = useState(false);
   const [finishedAttempt, setFinishedAttempt] = useState<LocalQuizAttempt | null>(null);
 
@@ -38,7 +54,13 @@ export function QuizPanel() {
     setQIdx(0);
     setAnswers({});
     setRevealed({});
+    setScratchByQ({});
     setFinishedAttempt(null);
+  }
+
+  function togglePickCp(id: string) {
+    setUseCustomPick(true);
+    setSelectedCpIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   async function generateQuiz() {
@@ -48,9 +70,14 @@ export function QuizPanel() {
     try {
       const activeCp =
         notebook.checkpoints.find((c) => c.id === notebook.activeCheckpointId) ?? notebook.checkpoints[0] ?? null;
+
       let scopedCps = notebook.checkpoints;
-      if (scope === "checkpoint" && activeCp) scopedCps = [activeCp];
-      else if (scope === "module" && activeCp) {
+      if (useCustomPick && selectedCpIds.length > 0) {
+        const picked = new Set(selectedCpIds);
+        scopedCps = notebook.checkpoints.filter((c) => picked.has(c.id));
+      } else if (scope === "checkpoint" && activeCp) {
+        scopedCps = [activeCp];
+      } else if (scope === "module" && activeCp) {
         scopedCps = notebook.checkpoints.filter((c) => c.moduleId === activeCp.moduleId);
       }
 
@@ -258,32 +285,78 @@ export function QuizPanel() {
     const isLast = qIdx === activeQuiz.questions.length - 1;
     const isMcqCorrect =
       q.type === "mcq" && userVal.trim().toLowerCase() === q.correctAnswer.trim().toLowerCase();
+    const allAnswered = activeQuiz.questions.every((item) => Boolean((answers[item.id] || "").trim()));
 
     return (
       <div className="p-4 space-y-4">
-        <div className="flex items-center justify-between text-xs text-muted">
+        {/* Quiz top bar with Scratchpad toggle */}
+        <div className="flex items-center justify-between gap-2 text-xs text-muted">
           <span className="font-medium text-ink truncate">{activeQuiz.title}</span>
-          <button type="button" onClick={() => setActiveQuiz(null)} className="text-muted hover:text-ink cursor-pointer">
-            {t("common.close")}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex-1 h-1.5 rounded-full bg-panel-2 overflow-hidden">
-            <div
-              className="h-full bg-accent transition-all"
-              style={{ width: `${((qIdx + 1) / activeQuiz.questions.length) * 100}%` }}
-            />
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowScratch((v) => !v)}
+              className={`h-8 px-2.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 border cursor-pointer transition-colors ${
+                showScratch
+                  ? "bg-accent text-white border-accent"
+                  : "bg-panel-2 text-ink border-line hover:bg-accent-soft"
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" />
+              <span>{locale === "th" ? "กระดาษทด" : "Scratchpad"}</span>
+            </button>
+            <button type="button" onClick={() => setActiveQuiz(null)} className="text-muted hover:text-ink cursor-pointer">
+              {t("common.close")}
+            </button>
           </div>
-          <span className="text-[11px] font-medium text-muted">
-            {qIdx + 1}/{activeQuiz.questions.length}
-          </span>
         </div>
 
+        {/* NotebookLM-style clickable question item selector (1, 2, 3, ...) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto scroll-thin pb-0.5">
+          {activeQuiz.questions.map((item, idx) => {
+            const ans = (answers[item.id] || "").trim();
+            const rev = Boolean(revealed[item.id]);
+            const ok =
+              rev &&
+              item.type === "mcq" &&
+              ans.toLowerCase() === item.correctAnswer.trim().toLowerCase();
+            const wrong = rev && item.type === "mcq" && !ok;
+            const current = idx === qIdx;
+
+            let pillCls = "bg-panel-2 text-muted border-transparent hover:text-ink";
+            if (ok) pillCls = "bg-ok-soft text-ok border-ok/40";
+            else if (wrong) pillCls = "bg-bad-soft text-bad border-bad/40";
+            else if (ans) pillCls = "bg-accent-soft/70 text-accent border-accent/30";
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setQIdx(idx)}
+                className={`min-w-[34px] h-8 px-2 rounded-xl border text-xs font-semibold transition-all cursor-pointer shrink-0 ${pillCls} ${
+                  current ? "ring-2 ring-accent ring-offset-1 ring-offset-panel" : ""
+                }`}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Question box */}
         <div className="rounded-2xl bg-bg border border-line p-4 text-sm text-ink">
           <Markdown content={q.question} />
         </div>
 
+        {/* Built-in Apple Pencil Scratchpad right inside the quiz */}
+        {showScratch && (
+          <QuizScratchpad
+            strokes={scratchByQ[q.id] || []}
+            onChange={(next) => setScratchByQ((prev) => ({ ...prev, [q.id]: next }))}
+          />
+        )}
+
+        {/* Answer choices / short input */}
         {q.type === "mcq" && q.options ? (
           <div className="space-y-2">
             {q.options.map((opt, i) => {
@@ -344,36 +417,51 @@ export function QuizPanel() {
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2">
-          {!isRevealed ? (
-            <button
-              type="button"
-              disabled={!userVal.trim()}
-              onClick={() => setRevealed((prev) => ({ ...prev, [q.id]: true }))}
-              className="h-10 px-5 rounded-xl bg-accent text-white text-xs font-medium disabled:opacity-40 cursor-pointer"
-            >
-              {t("quiz.submit")}
-            </button>
-          ) : isLast ? (
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void finishQuiz()}
-              className="h-10 px-5 rounded-xl bg-accent text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>{t("quiz.finish")}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setQIdx((i) => i + 1)}
-              className="h-10 px-5 rounded-xl bg-accent text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <span>{t("quiz.next")}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          )}
+        {/* Prev / Check / Next / Finish controls */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={qIdx === 0}
+            onClick={() => setQIdx((i) => Math.max(0, i - 1))}
+            className="h-10 px-3.5 rounded-xl bg-panel-2 text-ink text-xs font-medium inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>{locale === "th" ? "ก่อนหน้า" : "Prev"}</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            {!isRevealed && (
+              <button
+                type="button"
+                disabled={!userVal.trim()}
+                onClick={() => setRevealed((prev) => ({ ...prev, [q.id]: true }))}
+                className="h-10 px-4 rounded-xl bg-accent text-white text-xs font-medium disabled:opacity-40 cursor-pointer"
+              >
+                {t("quiz.submit")}
+              </button>
+            )}
+            {!isLast && (
+              <button
+                type="button"
+                onClick={() => setQIdx((i) => Math.min(activeQuiz.questions.length - 1, i + 1))}
+                className="h-10 px-4 rounded-xl bg-panel-2 hover:bg-accent-soft text-ink text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>{t("quiz.next")}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {(isLast || allAnswered) && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void finishQuiz()}
+                className="h-10 px-4 rounded-xl bg-ok text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>{t("quiz.finish")}</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -389,9 +477,14 @@ export function QuizPanel() {
               <button
                 key={s}
                 type="button"
-                onClick={() => setScope(s)}
+                onClick={() => {
+                  setScope(s);
+                  setUseCustomPick(false);
+                }}
                 className={`h-9 rounded-xl text-xs font-medium cursor-pointer transition-colors ${
-                  scope === s ? "bg-accent text-white" : "bg-panel border border-line text-muted hover:text-ink"
+                  !useCustomPick && scope === s
+                    ? "bg-accent text-white"
+                    : "bg-panel border border-line text-muted hover:text-ink"
                 }`}
               >
                 {t(`quiz.scope.${s}`)}
@@ -399,6 +492,53 @@ export function QuizPanel() {
             ))}
           </div>
         </div>
+
+        {/* NotebookLM-style topic/checkpoint item selector */}
+        {notebook.checkpoints.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold uppercase tracking-wider text-muted">
+                {locale === "th" ? "หรือเลือกหัวข้อเอง" : "Or select specific topics"}
+              </span>
+              {useCustomPick && selectedCpIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCpIds([]);
+                    setUseCustomPick(false);
+                  }}
+                  className="text-accent hover:underline cursor-pointer"
+                >
+                  {locale === "th" ? "ล้างที่เลือก" : "Clear"} ({selectedCpIds.length})
+                </button>
+              )}
+            </div>
+            <div className="max-h-32 overflow-y-auto scroll-thin space-y-1 pr-1">
+              {notebook.checkpoints.map((cp) => {
+                const checked = useCustomPick && selectedCpIds.includes(cp.id);
+                return (
+                  <button
+                    key={cp.id}
+                    type="button"
+                    onClick={() => togglePickCp(cp.id)}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs flex items-center gap-2 transition-colors cursor-pointer ${
+                      checked ? "bg-accent-soft/60 text-accent font-medium" : "bg-panel hover:bg-panel-2 text-ink"
+                    }`}
+                  >
+                    {checked ? (
+                      <CheckSquare className="w-3.5 h-3.5 shrink-0 text-accent" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5 shrink-0 text-muted" />
+                    )}
+                    <span className="truncate">
+                      {cp.idx + 1}. {cp.title}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs text-muted">{t("quiz.count")}</span>

@@ -1,4 +1,5 @@
 import type { WhiteboardAction } from "@/components/workspace/WorkspaceContext";
+import { repairJsonControlLatex } from "../math/normalize.ts";
 
 export const GRID_X = 80;
 export const GRID_Y = 75;
@@ -17,7 +18,7 @@ export interface BoxRect {
  * (works 100% reliably on iPad Safari & PNG exports without external font issues).
  */
 export function latexToPrettyText(latex: string): string {
-  let s = latex.trim();
+  let s = repairJsonControlLatex(latex).trim();
   // Strip outer $ or \( \) delimiters if accidentally included
   s = s.replace(/^\$\$?|\$\$?$/g, "").replace(/^\\\(|\\\)$/g, "").replace(/^\\\[|\\\]$/g, "").trim();
   // Un-double JSON-escaped commands

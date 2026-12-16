@@ -80,7 +80,7 @@ export async function POST(req: Request) {
       const systemInstruction = `You write engaging, conceptually strong quizzes for active recall.
 - Write in ${language === "th" ? "natural Thai (keep standard English technical terms in parentheses when helpful)" : "clear English"}.
 - Mix ~70% multiple-choice (4 plausible options) and ~30% concise short-answer questions.
-- Use $...$ for LaTeX math.
+- Wrap EVERY math expression, function, exponent, or symbol (like $f(x) = x^3$, $e^x$, $\\sin x$, $A \\cup B$) in $...$ with proper JSON-escaped backslashes (e.g. \\\\cup, \\\\frac, \\\\vec).
 - Give extra weight to any checkpoint marked SKIPPED.
 - Ensure every mcq correctAnswer matches one of the 4 options EXACTLY.`;
 

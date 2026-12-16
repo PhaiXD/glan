@@ -5,6 +5,7 @@ import "katex/dist/katex.min.css";
 import "./globals.css";
 import { LocaleProvider, LOCALE_COOKIE } from "@/lib/i18n/provider";
 import { DriveProvider } from "@/lib/drive/provider";
+import { ThemeProvider } from "@/lib/theme/provider";
 import type { Locale } from "@/lib/i18n/messages";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
@@ -34,11 +35,20 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
     ""
   ).trim();
   return (
-    <html lang={locale} className={`${inter.variable} ${thai.variable} h-full antialiased`}>
+    <html lang={locale} className={`${inter.variable} ${thai.variable} h-full antialiased`} suppressHydrationWarning>
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var t=localStorage.getItem('glan_theme');if(t==='dark'||(!t&&matchMedia('(prefers-color-scheme:dark)').matches))document.documentElement.classList.add('dark');}catch(e){}})();`,
+          }}
+        />
+      </head>
       <body className="h-full">
-        <LocaleProvider initial={locale}>
-          <DriveProvider clientId={googleClientId}>{children}</DriveProvider>
-        </LocaleProvider>
+        <ThemeProvider>
+          <LocaleProvider initial={locale}>
+            <DriveProvider clientId={googleClientId}>{children}</DriveProvider>
+          </LocaleProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

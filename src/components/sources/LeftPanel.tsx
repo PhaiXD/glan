@@ -28,6 +28,7 @@ import { AddSourceModal } from "./AddSourceModal";
 import { SourceViewerModal } from "./SourceViewerModal";
 import { PretestModal } from "./PretestModal";
 import { Markdown } from "@/components/ui/Markdown";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
 export function LeftPanel() {
   const { t } = useI18n();
@@ -39,6 +40,7 @@ export function LeftPanel() {
   const [roadmapErr, setRoadmapErr] = useState("");
   const [testOutTarget, setTestOutTarget] = useState<LocalCheckpoint | null>(null);
   const [showPretest, setShowPretest] = useState(false);
+  const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
 
   const readySources = notebook.sources.filter((s) => s.status === "ready");
   const totalCp = notebook.checkpoints.length;
@@ -67,7 +69,10 @@ export function LeftPanel() {
 
   function startRoadmapFlow(confirmRegenerate = false) {
     if (buildingRoadmap) return;
-    if (confirmRegenerate && totalCp > 0 && !window.confirm(t("roadmap.regenerateConfirm"))) return;
+    if (confirmRegenerate && totalCp > 0) {
+      setShowRegenerateConfirm(true);
+      return;
+    }
     setShowPretest(true);
   }
 
@@ -388,6 +393,21 @@ export function LeftPanel() {
           onClose={() => setShowPretest(false)}
           onSkipPretest={() => void buildRoadmap(undefined)}
           onComplete={(diag) => void buildRoadmap(diag)}
+        />
+      )}
+
+      {showRegenerateConfirm && (
+        <ConfirmModal
+          title={t("roadmap.regenerate")}
+          message={t("roadmap.regenerateConfirm")}
+          confirmLabel={t("common.confirm")}
+          cancelLabel={t("common.cancel")}
+          tone="accent"
+          onCancel={() => setShowRegenerateConfirm(false)}
+          onConfirm={() => {
+            setShowRegenerateConfirm(false);
+            setShowPretest(true);
+          }}
         />
       )}
 

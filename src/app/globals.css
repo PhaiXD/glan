@@ -17,6 +17,24 @@
   --bad-soft: #fce8e6;
 }
 
+:root.dark {
+  --bg: #111318;
+  --panel: #191d24;
+  --panel-2: #232934;
+  --border: #2e3542;
+  --text: #eef1f6;
+  --muted: #9aa4b2;
+  --accent: #6da3ff;
+  --accent-soft: #1e3150;
+  --ok: #6dd58c;
+  --ok-soft: #163322;
+  --warn: #fbbc04;
+  --warn-soft: #3a2d10;
+  --bad: #f28b82;
+  --bad-soft: #3d1d1c;
+  color-scheme: dark;
+}
+
 @theme inline {
   --color-bg: var(--bg);
   --color-panel: var(--panel);

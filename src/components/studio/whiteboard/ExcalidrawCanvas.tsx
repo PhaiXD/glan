@@ -6,6 +6,8 @@ import "@excalidraw/excalidraw/index.css";
 import { Send, Trash2, Check, Loader2, Sigma } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { Markdown } from "@/components/ui/Markdown";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { useTheme } from "@/lib/theme/provider";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import { actionToSkeleton, summarizeScene, type BoxRect } from "@/lib/whiteboard/dsl";
 
@@ -29,6 +31,7 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 export default function ExcalidrawCanvas() {
   const { t } = useI18n();
+  const { theme } = useTheme();
   const { notebook, mutateNotebook, boardQueue, clearBoardQueue, triggerChat } = useWorkspace();
 
   const activeCp =
@@ -52,6 +55,7 @@ export default function ExcalidrawCanvas() {
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [submitting, setSubmitting] = useState(false);
   const [formulas, setFormulas] = useState<string[]>([]);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
 
   // Load saved board instantly from IndexedDB state whenever switching checkpoints
   useEffect(() => {
@@ -166,9 +170,9 @@ export default function ExcalidrawCanvas() {
     }, 800);
   }
 
-  async function handleClear() {
+  async function confirmClear() {
+    setShowClearConfirm(false);
     if (!apiRef.current) return;
-    if (!window.confirm(t("board.clearConfirm"))) return;
     boxMapRef.current.clear();
     apiRef.current.resetScene();
     setFormulas([]);
@@ -227,7 +231,7 @@ export default function ExcalidrawCanvas() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => void handleClear()}
+            onClick={() => setShowClearConfirm(true)}
             title={t("board.clear")}
             className="h-9 px-2.5 rounded-xl text-xs font-medium text-muted hover:text-bad hover:bg-bad-soft inline-flex items-center gap-1 cursor-pointer"
           >
@@ -263,6 +267,7 @@ export default function ExcalidrawCanvas() {
 
       <div className="flex-1 min-h-0 relative touch-none">
         <Excalidraw
+          theme={theme}
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           excalidrawAPI={(api: any) => {
             apiRef.current = api;
@@ -281,6 +286,18 @@ export default function ExcalidrawCanvas() {
           }}
         />
       </div>
+
+      {showClearConfirm && (
+        <ConfirmModal
+          title={t("board.clear")}
+          message={t("board.clearConfirm")}
+          confirmLabel={t("common.confirm")}
+          cancelLabel={t("common.cancel")}
+          tone="danger"
+          onCancel={() => setShowClearConfirm(false)}
+          onConfirm={() => void confirmClear()}
+        />
+      )}
     </div>
   );
 }
