@@ -124,6 +124,15 @@ export interface LocalPretestResult {
   completedAt: number;
 }
 
+export interface LocalFinalTestResult {
+  score: number;
+  total: number;
+  percentage: number;
+  passed: boolean;
+  weakCheckpointIds: string[];
+  completedAt: number;
+}
+
 export interface LocalNotebook {
   id: string;
   title: string;
@@ -133,6 +142,7 @@ export interface LocalNotebook {
   syllabusError: string | null;
   activeCheckpointId: string | null;
   pretestResult?: LocalPretestResult | null;
+  finalTestResult?: LocalFinalTestResult | null;
   sources: LocalSource[];
   modules: LocalModule[];
   checkpoints: LocalCheckpoint[];

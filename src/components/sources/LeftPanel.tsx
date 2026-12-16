@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
   Award,
+  Trophy,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
@@ -22,11 +23,12 @@ import { getFrontierCheckpoint, getVisualState, type StoredCheckpointStatus } fr
 import { aiHeaders } from "@/lib/local/aiFetch";
 import { clientId } from "@/lib/local/db";
 import type { DiagnosticProfile } from "@/lib/gemini/syllabus";
-import type { LocalCheckpoint, LocalModule, LocalSource } from "@/lib/local/types";
+import type { LocalCheckpoint, LocalFinalTestResult, LocalModule, LocalSource } from "@/lib/local/types";
 import type { ChatMessage } from "@/lib/types";
 import { AddSourceModal } from "./AddSourceModal";
 import { SourceViewerModal } from "./SourceViewerModal";
 import { PretestModal } from "./PretestModal";
+import { FinalTestModal } from "./FinalTestModal";
 import { Markdown } from "@/components/ui/Markdown";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 
@@ -41,10 +43,14 @@ export function LeftPanel() {
   const [testOutTarget, setTestOutTarget] = useState<LocalCheckpoint | null>(null);
   const [showPretest, setShowPretest] = useState(false);
   const [showRegenerateConfirm, setShowRegenerateConfirm] = useState(false);
+  const [showFinalTest, setShowFinalTest] = useState(false);
 
   const readySources = notebook.sources.filter((s) => s.status === "ready");
   const totalCp = notebook.checkpoints.length;
   const masteredCp = notebook.checkpoints.filter((c) => c.status === "mastered").length;
+  const pendingCp = notebook.checkpoints.filter((c) => c.status === "pending").length;
+  const finalUnlocked = totalCp > 0 && pendingCp === 0;
+  const finalRes = notebook.finalTestResult ?? null;
   const progressPct = totalCp > 0 ? Math.round((masteredCp / totalCp) * 100) : 0;
 
   const minimalCheckpoints = notebook.checkpoints.map((c) => ({
@@ -174,6 +180,7 @@ export function LeftPanel() {
               completedAt: now,
             }
           : null,
+        finalTestResult: null,
         modules,
         checkpoints,
         activeCheckpointId: firstActiveId,
@@ -202,6 +209,37 @@ export function LeftPanel() {
     if (visual === "mastered") {
       triggerChat({ action: "review", checkpointId: cp.id });
     }
+  }
+
+  async function handleFinalTestFinished(res: LocalFinalTestResult) {
+    const sysMsg: ChatMessage = {
+      id: clientId(),
+      notebookId: notebook.id,
+      checkpointId: null,
+      role: "system",
+      kind: "event",
+      content: res.passed
+        ? notebook.language === "th"
+          ? `🏆 ผ่าน Final Test แล้ว! (${res.score}/${res.total} · ${res.percentage}%)`
+          : `🏆 Passed Final Mastery Test! (${res.score}/${res.total} · ${res.percentage}%)`
+        : notebook.language === "th"
+          ? `ทำ Final Test ได้ ${res.score}/${res.total} (${res.percentage}%) — ทบทวนจุดที่พลาดแล้วลองใหม่ได้เลย`
+          : `Final Mastery Test score: ${res.score}/${res.total} (${res.percentage}%) — review weak areas and try again.`,
+      meta: { event: "final_test", passed: res.passed, score: res.score, total: res.total },
+      createdAt: res.completedAt,
+    };
+
+    await mutateNotebook((prev) => ({
+      ...prev,
+      finalTestResult: res,
+      messages: [...prev.messages, sysMsg],
+    }));
+  }
+
+  async function handleReviewFromFinal(checkpointId: string) {
+    setShowFinalTest(false);
+    await mutateNotebook((prev) => ({ ...prev, activeCheckpointId: checkpointId }));
+    triggerChat({ action: "review", checkpointId });
   }
 
   return (
@@ -322,57 +360,115 @@ export function LeftPanel() {
               )}
             </div>
           ) : (
-            notebook.modules.map((mod) => {
-              const cps = notebook.checkpoints.filter((c) => c.moduleId === mod.id);
-              return (
-                <div key={mod.id} className="space-y-1.5">
-                  <div className="px-1">
-                    <h3 className="text-xs font-semibold text-ink">{mod.title}</h3>
-                    {mod.summary && <p className="text-[11px] text-muted line-clamp-2">{mod.summary}</p>}
-                  </div>
+            <>
+              {notebook.modules.map((mod) => {
+                const cps = notebook.checkpoints.filter((c) => c.moduleId === mod.id);
+                return (
+                  <div key={mod.id} className="space-y-1.5">
+                    <div className="px-1">
+                      <h3 className="text-xs font-semibold text-ink">{mod.title}</h3>
+                      {mod.summary && <p className="text-[11px] text-muted line-clamp-2">{mod.summary}</p>}
+                    </div>
 
-                  <div className="space-y-1">
-                    {cps.map((cp) => {
-                      const visual = getVisualState(
-                        { id: cp.id, idx: cp.idx, status: cp.status as StoredCheckpointStatus },
-                        minimalCheckpoints,
-                      );
-                      const isSelected = notebook.activeCheckpointId === cp.id;
+                    <div className="space-y-1">
+                      {cps.map((cp) => {
+                        const visual = getVisualState(
+                          { id: cp.id, idx: cp.idx, status: cp.status as StoredCheckpointStatus },
+                          minimalCheckpoints,
+                        );
+                        const isSelected = notebook.activeCheckpointId === cp.id;
 
-                      return (
-                        <button
-                          key={cp.id}
-                          type="button"
-                          onClick={() => void onCheckpointClick(cp)}
-                          className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all flex items-start gap-2.5 cursor-pointer ${
-                            isSelected
-                              ? "bg-accent-soft/60 border-accent/50"
-                              : visual === "locked"
-                                ? "bg-bg/60 border-transparent opacity-70 hover:opacity-100 hover:bg-panel-2"
-                                : "bg-bg border-transparent hover:bg-panel-2"
-                          }`}
-                        >
-                          <span className="mt-0.5 shrink-0">
-                            {visual === "mastered" && <CheckCircle2 className="w-4 h-4 text-ok" />}
-                            {visual === "current" && <Play className="w-4 h-4 text-accent fill-accent" />}
-                            {visual === "skipped" && <AlertTriangle className="w-4 h-4 text-warn" />}
-                            {visual === "locked" && <Lock className="w-4 h-4 text-muted" />}
-                          </span>
-                          <span className="flex-1 min-w-0">
-                            <span className="block text-xs font-medium text-ink leading-snug">
-                              {cp.idx + 1}. {cp.title}
+                        return (
+                          <button
+                            key={cp.id}
+                            type="button"
+                            onClick={() => void onCheckpointClick(cp)}
+                            className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all flex items-start gap-2.5 cursor-pointer ${
+                              isSelected
+                                ? "bg-accent-soft/60 border-accent/50"
+                                : visual === "locked"
+                                  ? "bg-bg/60 border-transparent opacity-70 hover:opacity-100 hover:bg-panel-2"
+                                  : "bg-bg border-transparent hover:bg-panel-2"
+                            }`}
+                          >
+                            <span className="mt-0.5 shrink-0">
+                              {visual === "mastered" && <CheckCircle2 className="w-4 h-4 text-ok" />}
+                              {visual === "current" && <Play className="w-4 h-4 text-accent fill-accent" />}
+                              {visual === "skipped" && <AlertTriangle className="w-4 h-4 text-warn" />}
+                              {visual === "locked" && <Lock className="w-4 h-4 text-muted" />}
                             </span>
-                            <span className="block text-[11px] text-muted mt-0.5 line-clamp-1">
-                              {t(`roadmap.status.${visual}`)}
+                            <span className="flex-1 min-w-0">
+                              <span className="block text-xs font-medium text-ink leading-snug">
+                                {cp.idx + 1}. {cp.title}
+                              </span>
+                              <span className="block text-[11px] text-muted mt-0.5 line-clamp-1">
+                                {t(`roadmap.status.${visual}`)}
+                              </span>
                             </span>
-                          </span>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })}
+
+              {/* Final Mastery Test milestone card at the end of the roadmap */}
+              <div className="pt-2 border-t border-line">
+                <button
+                  type="button"
+                  onClick={() => setShowFinalTest(true)}
+                  className={`w-full text-left p-3.5 rounded-2xl border transition-all flex items-start gap-3 cursor-pointer ${
+                    finalRes?.passed
+                      ? "bg-ok-soft/50 border-ok/35 hover:bg-ok-soft/80"
+                      : finalUnlocked
+                        ? "bg-accent-soft/50 border-accent/40 hover:bg-accent-soft/80"
+                        : "bg-bg/70 border-dashed border-line hover:border-accent/40 hover:bg-panel-2"
+                  }`}
+                >
+                  <span
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                      finalRes?.passed
+                        ? "bg-ok text-white"
+                        : finalUnlocked
+                          ? "bg-accent text-white"
+                          : "bg-panel-2 text-muted"
+                    }`}
+                  >
+                    {finalRes?.passed ? (
+                      <Trophy className="w-4 h-4" />
+                    ) : finalUnlocked ? (
+                      <Trophy className="w-4 h-4" />
+                    ) : (
+                      <Lock className="w-4 h-4" />
+                    )}
+                  </span>
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-xs font-semibold text-ink">{t("final.title")}</span>
+                    <span className="block text-[11px] text-muted mt-0.5 leading-snug">
+                      {finalRes?.passed
+                        ? t("final.passed", {
+                            score: finalRes.score,
+                            total: finalRes.total,
+                            pct: finalRes.percentage,
+                          })
+                        : finalRes
+                          ? t("final.failed", {
+                              score: finalRes.score,
+                              total: finalRes.total,
+                              pct: finalRes.percentage,
+                            })
+                          : finalUnlocked
+                            ? t("final.ready")
+                            : t("final.locked")}
+                    </span>
+                    <span className="inline-block mt-1.5 text-[11px] font-semibold text-accent">
+                      {finalRes ? t("final.retake") : finalUnlocked ? t("final.start") : t("final.challengeEarly")} →
+                    </span>
+                  </span>
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -393,6 +489,18 @@ export function LeftPanel() {
           onClose={() => setShowPretest(false)}
           onSkipPretest={() => void buildRoadmap(undefined)}
           onComplete={(diag) => void buildRoadmap(diag)}
+        />
+      )}
+
+      {showFinalTest && (
+        <FinalTestModal
+          notebookTitle={notebook.title}
+          language={notebook.language}
+          checkpoints={notebook.checkpoints}
+          sections={readySources.flatMap((s) => s.sections).map((s) => ({ title: s.title, content: s.content }))}
+          onClose={() => setShowFinalTest(false)}
+          onFinished={handleFinalTestFinished}
+          onReviewCheckpoint={(cpId) => void handleReviewFromFinal(cpId)}
         />
       )}
 

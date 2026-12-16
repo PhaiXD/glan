@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Plus, BookOpen, Trash2, Pencil, Check, X, FileText, CheckCircle2, Settings, KeyRound } from "lucide-react";
+import { Plus, BookOpen, Trash2, Pencil, Check, X, FileText, CheckCircle2, Settings, KeyRound, Trophy } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { LangSwitch } from "@/components/ui/LangSwitch";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -244,6 +244,12 @@ export function NotebookGrid() {
                         <span className="inline-flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5 text-ok" />
                           {t("home.progress", { done: masteredCp, total: totalCp })}
+                        </span>
+                      )}
+                      {nb.finalTestResult?.passed && (
+                        <span className="inline-flex items-center gap-1 text-ok font-medium">
+                          <Trophy className="w-3.5 h-3.5" />
+                          {nb.finalTestResult.percentage}%
                         </span>
                       )}
                     </div>
