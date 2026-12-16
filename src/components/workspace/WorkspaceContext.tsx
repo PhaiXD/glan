@@ -1,7 +1,9 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
-import type { NotebookWorkspaceData, StudioTab, TutorLanguage } from "@/lib/types";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { getLocalNotebook, saveLocalNotebook } from "@/lib/local/db";
+import type { LocalNotebook } from "@/lib/local/types";
+import type { StudioTab, TutorLanguage } from "@/lib/types";
 
 export interface WhiteboardAction {
   type: "text" | "rect" | "ellipse" | "arrow" | "line" | "formula" | "plot" | "highlight" | "erase" | "clear";
@@ -41,17 +43,16 @@ type ChatTrigger = (payload: {
 }) => void;
 
 type Ctx = {
-  data: NotebookWorkspaceData;
-  setData: React.Dispatch<React.SetStateAction<NotebookWorkspaceData>>;
-  refresh: () => Promise<void>;
-  updateNotebook: (patch: { title?: string; emoji?: string; language?: TutorLanguage }) => Promise<void>;
+  notebook: LocalNotebook;
+  /** Instantly updates React state and saves to IndexedDB (triggers debounced Drive sync). */
+  mutateNotebook: (updater: (prev: LocalNotebook) => LocalNotebook) => Promise<LocalNotebook>;
+  updateNotebookMeta: (patch: { title?: string; emoji?: string; language?: TutorLanguage }) => Promise<void>;
   studioTab: StudioTab;
   setStudioTab: (tab: StudioTab) => void;
   mobilePane: MobilePane;
   setMobilePane: (pane: MobilePane) => void;
   boardFocus: boolean;
   setBoardFocus: (v: boolean) => void;
-  // Whiteboard <-> Tutor bridge
   boardQueue: WhiteboardAction[];
   enqueueBoardActions: (actions: WhiteboardAction[]) => void;
   clearBoardQueue: () => void;
@@ -65,39 +66,46 @@ export function WorkspaceProvider({
   initial,
   children,
 }: {
-  initial: NotebookWorkspaceData;
+  initial: LocalNotebook;
   children: React.ReactNode;
 }) {
-  const [data, setData] = useState<NotebookWorkspaceData>(initial);
+  const [notebook, setNotebook] = useState<LocalNotebook>(initial);
+  const nbRef = useRef<LocalNotebook>(initial);
+  useEffect(() => {
+    nbRef.current = notebook;
+  }, [notebook]);
+
   const [studioTab, setStudioTab] = useState<StudioTab>("whiteboard");
   const [mobilePane, setMobilePane] = useState<MobilePane>("chat");
   const [boardFocus, setBoardFocus] = useState(false);
   const [boardQueue, setBoardQueue] = useState<WhiteboardAction[]>([]);
   const chatTriggerRef = useRef<ChatTrigger | null>(null);
 
-  const refresh = useCallback(async () => {
-    const res = await fetch(`/api/notebooks/${data.notebook.id}`, { cache: "no-store" });
-    if (res.ok) {
-      const fresh: NotebookWorkspaceData = await res.json();
-      setData(fresh);
-    }
-  }, [data.notebook.id]);
-
-  const updateNotebook = useCallback(
-    async (patch: { title?: string; emoji?: string; language?: TutorLanguage }) => {
-      const res = await fetch(`/api/notebooks/${data.notebook.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
+  // Refresh cleanly when Google Drive merges newer changes from another device
+  useEffect(() => {
+    const onMerged = () => {
+      void getLocalNotebook(nbRef.current.id).then((fresh) => {
+        if (fresh) setNotebook(fresh);
       });
-      if (res.ok) {
-        setData((prev) => ({
-          ...prev,
-          notebook: { ...prev.notebook, ...patch, updatedAt: Date.now() },
-        }));
-      }
+    };
+    window.addEventListener("glan:remote-merged", onMerged);
+    return () => window.removeEventListener("glan:remote-merged", onMerged);
+  }, []);
+
+  const mutateNotebook = useCallback(async (updater: (prev: LocalNotebook) => LocalNotebook) => {
+    const next = updater(nbRef.current);
+    nbRef.current = next;
+    setNotebook(next);
+    const saved = await saveLocalNotebook(next);
+    nbRef.current = saved;
+    return saved;
+  }, []);
+
+  const updateNotebookMeta = useCallback(
+    async (patch: { title?: string; emoji?: string; language?: TutorLanguage }) => {
+      await mutateNotebook((prev) => ({ ...prev, ...patch }));
     },
-    [data.notebook.id],
+    [mutateNotebook],
   );
 
   const enqueueBoardActions = useCallback((actions: WhiteboardAction[]) => {
@@ -118,10 +126,9 @@ export function WorkspaceProvider({
 
   const value = useMemo<Ctx>(
     () => ({
-      data,
-      setData,
-      refresh,
-      updateNotebook,
+      notebook,
+      mutateNotebook,
+      updateNotebookMeta,
       studioTab,
       setStudioTab,
       mobilePane,
@@ -135,9 +142,9 @@ export function WorkspaceProvider({
       triggerChat,
     }),
     [
-      data,
-      refresh,
-      updateNotebook,
+      notebook,
+      mutateNotebook,
+      updateNotebookMeta,
       studioTab,
       mobilePane,
       boardFocus,

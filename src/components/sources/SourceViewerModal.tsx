@@ -2,9 +2,9 @@
 
 import { X } from "lucide-react";
 import { Markdown } from "@/components/ui/Markdown";
-import type { SourceItem } from "@/lib/types";
+import type { LocalSource } from "@/lib/local/types";
 
-export function SourceViewerModal({ source, onClose }: { source: SourceItem; onClose: () => void }) {
+export function SourceViewerModal({ source, onClose }: { source: LocalSource; onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4">
       <div className="w-full max-w-2xl max-h-[85dvh] rounded-3xl bg-panel border border-line shadow-xl flex flex-col overflow-hidden">

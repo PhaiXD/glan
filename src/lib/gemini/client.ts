@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   GoogleGenAI,
   ThinkingLevel,
@@ -5,19 +6,49 @@ import {
   type GenerateContentConfig,
   type GenerateContentResponse,
 } from "@google/genai";
-import { resolveGeminiConfig } from "./config";
 
-/**
- * Model router.
- * Reads the Gemini API key & model chains dynamically from device cookie -> Turso settings -> env.
- * On 404 / 429 / 5xx / timeout the next model in the chain is tried.
- */
 export type Tier = "fast" | "instant" | "deep" | "syllabus";
 export type Thinking = "minimal" | "low" | "medium" | "high";
 
+export const DEFAULT_MODELS = {
+  fast: "gemini-3-flash-preview,gemini-3.5-flash-lite",
+  instant: "gemini-3.5-flash-lite,gemini-3-flash-preview",
+  deep: "gemini-3-flash-preview,gemini-3.5-flash-lite",
+  syllabus: "gemini-3-flash-preview,gemini-3.5-flash-lite",
+};
+
+export interface GeminiRequestContext {
+  apiKey: string;
+  models?: Partial<Record<Tier, string>>;
+}
+
+const ctxStorage = new AsyncLocalStorage<GeminiRequestContext>();
+
+export function runWithGeminiContext<T>(ctx: GeminiRequestContext, fn: () => Promise<T>): Promise<T> {
+  return ctxStorage.run(ctx, fn);
+}
+
+/** Extracts per-request Gemini API key and optional model overrides from HTTP headers. */
+export function extractGeminiContext(req: Request): GeminiRequestContext {
+  const headerKey = (req.headers.get("x-gemini-api-key") || "").trim();
+  const apiKey = headerKey || (process.env.GEMINI_API_KEY || "").trim();
+
+  let models: Partial<Record<Tier, string>> | undefined;
+  const rawModels = req.headers.get("x-glan-models");
+  if (rawModels) {
+    try {
+      const parsed = JSON.parse(rawModels) as Partial<Record<Tier, string>>;
+      if (parsed && typeof parsed === "object") models = parsed;
+    } catch {
+      // Ignore malformed header
+    }
+  }
+  return { apiKey, models };
+}
+
 export class MissingApiKeyError extends Error {
   constructor() {
-    super("No Gemini API key configured. Open Settings (⚙) to add your API key.");
+    super("No Gemini API key set. Open Settings (⚙) to add your API key.");
     this.name = "MissingApiKeyError";
   }
 }
@@ -32,17 +63,19 @@ export class AIUnavailableError extends Error {
 const clientCache = new Map<string, GoogleGenAI>();
 
 export async function getAiClient(): Promise<{ client: GoogleGenAI; chains: Record<Tier, string[]> }> {
-  const cfg = await resolveGeminiConfig();
-  if (!cfg.apiKey) {
+  const ctx = ctxStorage.getStore();
+  const apiKey = (ctx?.apiKey || process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
     throw new MissingApiKeyError();
   }
-  let client = clientCache.get(cfg.apiKey);
+
+  let client = clientCache.get(apiKey);
   if (!client) {
-    client = new GoogleGenAI({ apiKey: cfg.apiKey, httpOptions: { apiVersion: "v1beta" } });
-    // Keep cache bounded
-    if (clientCache.size > 12) clientCache.clear();
-    clientCache.set(cfg.apiKey, client);
+    client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: "v1beta" } });
+    if (clientCache.size > 16) clientCache.clear();
+    clientCache.set(apiKey, client);
   }
+
   const split = (s: string) =>
     s
       .split(",")
@@ -52,10 +85,10 @@ export async function getAiClient(): Promise<{ client: GoogleGenAI; chains: Reco
   return {
     client,
     chains: {
-      fast: split(cfg.models.fast),
-      instant: split(cfg.models.instant),
-      deep: split(cfg.models.deep),
-      syllabus: split(cfg.models.syllabus),
+      fast: split(ctx?.models?.fast || process.env.MODEL_FAST || DEFAULT_MODELS.fast),
+      instant: split(ctx?.models?.instant || process.env.MODEL_INSTANT || DEFAULT_MODELS.instant),
+      deep: split(ctx?.models?.deep || process.env.MODEL_DEEP || DEFAULT_MODELS.deep),
+      syllabus: split(ctx?.models?.syllabus || process.env.MODEL_SYLLABUS || DEFAULT_MODELS.syllabus),
     },
   };
 }
@@ -146,10 +179,7 @@ function stripFences(s: string): string {
   return t;
 }
 
-/**
- * Streaming call with fallback. Fallback only happens if the failure occurs
- * before the first chunk arrives.
- */
+/** Streaming call with fallback before first chunk. */
 export async function* generateStream(
   opts: CallOptions,
 ): AsyncGenerator<{ chunk: GenerateContentResponse; model: string }> {

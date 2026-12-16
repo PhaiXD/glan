@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import { LocaleProvider, LOCALE_COOKIE } from "@/lib/i18n/provider";
+import { DriveProvider } from "@/lib/drive/provider";
 import type { Locale } from "@/lib/i18n/messages";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
@@ -30,7 +31,9 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang={locale} className={`${inter.variable} ${thai.variable} h-full antialiased`}>
       <body className="h-full">
-        <LocaleProvider initial={locale}>{children}</LocaleProvider>
+        <LocaleProvider initial={locale}>
+          <DriveProvider>{children}</DriveProvider>
+        </LocaleProvider>
       </body>
     </html>
   );

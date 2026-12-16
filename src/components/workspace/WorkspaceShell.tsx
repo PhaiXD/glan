@@ -23,6 +23,7 @@ import {
 import { useI18n } from "@/lib/i18n/provider";
 import { LangSwitch } from "@/components/ui/LangSwitch";
 import { SettingsModal } from "@/components/settings/SettingsModal";
+import { DriveSyncPill } from "@/components/drive/DriveSyncPill";
 import { useWorkspace } from "./WorkspaceContext";
 import type { StudioTab } from "@/lib/types";
 
@@ -38,8 +39,8 @@ interface ShellSlots {
 export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboard }: ShellSlots) {
   const { t } = useI18n();
   const {
-    data,
-    updateNotebook,
+    notebook,
+    updateNotebookMeta,
     studioTab,
     setStudioTab,
     mobilePane,
@@ -49,7 +50,7 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
   } = useWorkspace();
 
   const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState(data.notebook.title);
+  const [titleDraft, setTitleDraft] = useState(notebook.title);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [floatingChatOpen, setFloatingChatOpen] = useState(false);
@@ -70,10 +71,10 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
   async function commitTitle() {
     const clean = titleDraft.trim();
     setEditingTitle(false);
-    if (clean && clean !== data.notebook.title) {
-      await updateNotebook({ title: clean });
+    if (clean && clean !== notebook.title) {
+      await updateNotebookMeta({ title: clean });
     } else {
-      setTitleDraft(data.notebook.title);
+      setTitleDraft(notebook.title);
     }
   }
 
@@ -158,8 +159,8 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
       <div className="h-app w-full bg-bg safe-pad flex flex-col overflow-hidden relative">
         <div className="h-13 px-3 border-b border-line bg-panel flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-lg">{data.notebook.emoji}</span>
-            <span className="text-sm font-semibold truncate">{data.notebook.title}</span>
+            <span className="text-lg">{notebook.emoji}</span>
+            <span className="text-sm font-semibold truncate">{notebook.title}</span>
             <span className="text-xs px-2 py-0.5 rounded-full bg-accent-soft text-accent font-medium">
               {t("studio.whiteboard")}
             </span>
@@ -227,7 +228,7 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
             <ArrowLeft className="w-5 h-5" />
           </Link>
 
-          <span className="text-xl shrink-0">{data.notebook.emoji}</span>
+          <span className="text-xl shrink-0">{notebook.emoji}</span>
 
           {editingTitle ? (
             <input
@@ -237,7 +238,7 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
               onKeyDown={(e) => {
                 if (e.key === "Enter") commitTitle();
                 if (e.key === "Escape") {
-                  setTitleDraft(data.notebook.title);
+                  setTitleDraft(notebook.title);
                   setEditingTitle(false);
                 }
               }}
@@ -248,12 +249,12 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
             <button
               type="button"
               onClick={() => {
-                setTitleDraft(data.notebook.title);
+                setTitleDraft(notebook.title);
                 setEditingTitle(true);
               }}
               className="text-sm sm:text-base font-semibold text-ink hover:text-accent truncate text-left cursor-pointer"
             >
-              {data.notebook.title}
+              {notebook.title}
             </button>
           )}
         </div>
@@ -305,10 +306,12 @@ export function WorkspaceShell({ left, center, quiz, flashcards, notes, whiteboa
             </>
           )}
 
+          <DriveSyncPill onOpenSettings={() => setShowSettings(true)} />
+
           {/* Tutor language toggle (synced to notebook) */}
           <LangSwitch
-            value={data.notebook.language}
-            onChange={(l) => updateNotebook({ language: l })}
+            value={notebook.language}
+            onChange={(l) => updateNotebookMeta({ language: l })}
           />
 
           <button

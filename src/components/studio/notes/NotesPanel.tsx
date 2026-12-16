@@ -8,16 +8,16 @@ import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 
 export function NotesPanel() {
   const { t } = useI18n();
-  const { data, setData, triggerChat } = useWorkspace();
-  const [content, setContent] = useState(data.noteContent);
-  const [prevNbId, setPrevNbId] = useState(data.notebook.id);
+  const { notebook, mutateNotebook, triggerChat } = useWorkspace();
+  const [content, setContent] = useState(notebook.noteContent);
+  const [prevNbId, setPrevNbId] = useState(notebook.id);
   const [mode, setMode] = useState<"write" | "preview">("write");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  if (prevNbId !== data.notebook.id) {
-    setPrevNbId(data.notebook.id);
-    setContent(data.noteContent);
+  if (prevNbId !== notebook.id) {
+    setPrevNbId(notebook.id);
+    setContent(notebook.noteContent);
   }
 
   function onChange(val: string) {
@@ -25,18 +25,9 @@ export function NotesPanel() {
     setSaveState("saving");
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
-      const res = await fetch(`/api/notebooks/${data.notebook.id}/notes`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: val }),
-      });
-      if (res.ok) {
-        setData((prev) => ({ ...prev, noteContent: val }));
-        setSaveState("saved");
-      } else {
-        setSaveState("idle");
-      }
-    }, 800);
+      await mutateNotebook((prev) => ({ ...prev, noteContent: val }));
+      setSaveState("saved");
+    }, 500);
   }
 
   function sendToTutor() {

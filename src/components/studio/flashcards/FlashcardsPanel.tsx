@@ -1,27 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { Sparkles, Plus, Trash2, Loader2, RotateCcw, CheckCircle2 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { Markdown } from "@/components/ui/Markdown";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
-
-interface Flashcard {
-  id: string;
-  notebookId: string;
-  checkpointId: string | null;
-  front: string;
-  back: string;
-  origin: string;
-  due: number;
-}
+import { createInitialFsrsState, reviewFsrsCard } from "@/lib/fsrs";
+import { aiHeaders } from "@/lib/local/aiFetch";
+import { clientId } from "@/lib/local/db";
+import type { LocalFlashcard } from "@/lib/local/types";
 
 export function FlashcardsPanel() {
   const { t } = useI18n();
-  const { data } = useWorkspace();
+  const { notebook, mutateNotebook } = useWorkspace();
 
-  const [cards, setCards] = useState<Flashcard[]>([]);
-  const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [view, setView] = useState<"study" | "all">("study");
   const [flipped, setFlipped] = useState(false);
@@ -29,43 +21,10 @@ export function FlashcardsPanel() {
   const [frontDraft, setFrontDraft] = useState("");
   const [backDraft, setBackDraft] = useState("");
   const [error, setError] = useState("");
+  const [clock, setClock] = useState(() => Number.MAX_SAFE_INTEGER);
 
-  const [nowTs, setNowTs] = useState(0);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/notebooks/${data.notebook.id}/flashcards`, { cache: "no-store" });
-      if (res.ok) {
-        const body = await res.json();
-        setCards(body.cards || []);
-        setNowTs(body.now ?? Number.MAX_SAFE_INTEGER);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [data.notebook.id]);
-
-  useEffect(() => {
-    let active = true;
-    fetch(`/api/notebooks/${data.notebook.id}/flashcards`, { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => {
-        if (!active) return;
-        if (body) {
-          setCards(body.cards || []);
-          setNowTs(body.now ?? Number.MAX_SAFE_INTEGER);
-        }
-        setLoading(false);
-      })
-      .catch(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [data.notebook.id]);
-
-  const dueCards = cards.filter((c) => c.due <= nowTs);
+  const cards = [...notebook.flashcards].sort((a, b) => a.due - b.due);
+  const dueCards = cards.filter((c) => c.due <= clock);
   const currentCard = dueCards[0] ?? null;
 
   async function generateCards() {
@@ -73,18 +32,36 @@ export function FlashcardsPanel() {
     setGenerating(true);
     setError("");
     try {
-      const res = await fetch(`/api/notebooks/${data.notebook.id}/flashcards`, {
+      const headers = await aiHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/ai/flashcards", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "generate", count: 6 }),
+        headers,
+        body: JSON.stringify({
+          language: notebook.language,
+          count: 6,
+          checkpoints: notebook.checkpoints.map((c) => ({
+            id: c.id,
+            title: c.title,
+            objective: c.objective,
+            keyPoints: c.keyPoints,
+            status: c.status,
+          })),
+          sections: notebook.sources.flatMap((s) => s.sections).map((s) => ({ title: s.title, content: s.content })),
+          existingFronts: notebook.flashcards.map((c) => c.front),
+        }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(body.error || t("common.error"));
-      } else {
-        await load();
-        setView("study");
+        return;
       }
+      const created = (body.cards || []) as LocalFlashcard[];
+      await mutateNotebook((prev) => ({
+        ...prev,
+        flashcards: [...prev.flashcards, ...created],
+      }));
+      setClock(Date.now() + 1000);
+      setView("study");
     } finally {
       setGenerating(false);
     }
@@ -92,44 +69,48 @@ export function FlashcardsPanel() {
 
   async function addCard() {
     if (!frontDraft.trim() || !backDraft.trim()) return;
-    const res = await fetch(`/api/notebooks/${data.notebook.id}/flashcards`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ front: frontDraft.trim(), back: backDraft.trim() }),
-    });
-    if (res.ok) {
-      setFrontDraft("");
-      setBackDraft("");
-      setShowAdd(false);
-      await load();
-    }
+    const now = new Date();
+    const card: LocalFlashcard = {
+      id: clientId(),
+      checkpointId: notebook.activeCheckpointId,
+      front: frontDraft.trim(),
+      back: backDraft.trim(),
+      origin: "user",
+      fsrs: createInitialFsrsState(now),
+      due: now.getTime(),
+      createdAt: now.getTime(),
+    };
+    await mutateNotebook((prev) => ({
+      ...prev,
+      flashcards: [...prev.flashcards, card],
+    }));
+    setClock(now.getTime() + 1000);
+    setFrontDraft("");
+    setBackDraft("");
+    setShowAdd(false);
   }
 
   async function rate(rating: "again" | "hard" | "good" | "easy") {
     if (!currentCard) return;
     setFlipped(false);
-    const res = await fetch(`/api/notebooks/${data.notebook.id}/flashcards/${currentCard.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ rating }),
-    });
-    if (res.ok) {
-      const body = await res.json();
-      if (body.now) setNowTs(body.now);
-      setCards((prev) =>
-        prev.map((c) => (c.id === currentCard.id ? { ...c, due: body.due } : c)).sort((a, b) => a.due - b.due),
-      );
-    }
+    const now = new Date();
+    const { state, due } = reviewFsrsCard(currentCard.fsrs, rating, now);
+    setClock(now.getTime());
+    await mutateNotebook((prev) => ({
+      ...prev,
+      flashcards: prev.flashcards.map((c) => (c.id === currentCard.id ? { ...c, fsrs: state, due } : c)),
+    }));
   }
 
   async function removeCard(id: string) {
-    const res = await fetch(`/api/notebooks/${data.notebook.id}/flashcards/${id}`, { method: "DELETE" });
-    if (res.ok) setCards((prev) => prev.filter((c) => c.id !== id));
+    await mutateNotebook((prev) => ({
+      ...prev,
+      flashcards: prev.flashcards.filter((c) => c.id !== id),
+    }));
   }
 
   return (
     <div className="p-4 space-y-4">
-      {/* Header actions */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-xl bg-panel-2 p-0.5">
           <button
@@ -163,7 +144,7 @@ export function FlashcardsPanel() {
           </button>
           <button
             type="button"
-            onClick={generateCards}
+            onClick={() => void generateCards()}
             disabled={generating}
             className="h-9 px-3 rounded-xl bg-accent text-white text-xs font-medium inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50 cursor-pointer"
           >
@@ -201,7 +182,7 @@ export function FlashcardsPanel() {
             </button>
             <button
               type="button"
-              onClick={addCard}
+              onClick={() => void addCard()}
               disabled={!frontDraft.trim() || !backDraft.trim()}
               className="h-8 px-3 rounded-lg bg-accent text-white text-xs font-medium disabled:opacity-40 cursor-pointer"
             >
@@ -211,11 +192,7 @@ export function FlashcardsPanel() {
         </div>
       )}
 
-      {loading ? (
-        <div className="py-12 flex justify-center">
-          <Loader2 className="w-5 h-5 text-accent animate-spin" />
-        </div>
-      ) : cards.length === 0 ? (
+      {cards.length === 0 ? (
         <div className="py-10 text-center space-y-3">
           <p className="text-xs text-muted max-w-xs mx-auto leading-relaxed">{t("cards.empty")}</p>
         </div>
@@ -263,7 +240,7 @@ export function FlashcardsPanel() {
                   <button
                     key={b.id}
                     type="button"
-                    onClick={() => rate(b.id)}
+                    onClick={() => void rate(b.id)}
                     className={`h-11 rounded-2xl text-xs font-semibold hover:opacity-90 cursor-pointer ${b.cls}`}
                   >
                     {b.label}
@@ -288,7 +265,7 @@ export function FlashcardsPanel() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => removeCard(c.id)}
+                  onClick={() => void removeCard(c.id)}
                   className="w-7 h-7 rounded-lg hover:bg-bad-soft text-muted hover:text-bad flex items-center justify-center shrink-0 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />

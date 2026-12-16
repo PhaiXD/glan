@@ -1,20 +1,20 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { upload as blobUpload } from "@vercel/blob/client";
 import { Upload, FileText, X, Loader2 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
+import { aiHeaders } from "@/lib/local/aiFetch";
+import { clientId } from "@/lib/local/db";
+import type { LocalSource } from "@/lib/local/types";
 
-const MAX_MB = 25;
+const MAX_MB = 4;
 
 export function AddSourceModal({
-  notebookId,
   onClose,
   onAdded,
 }: {
-  notebookId: string;
   onClose: () => void;
-  onAdded: () => Promise<void>;
+  onAdded: (source: LocalSource) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [tab, setTab] = useState<"upload" | "paste">("upload");
@@ -38,41 +38,44 @@ export function AddSourceModal({
     setStatusMsg(t("sources.status.processing"));
 
     try {
-      // Check if Vercel Blob direct upload is enabled (production)
-      const cfg = await fetch("/api/upload/blob").then((r) => (r.ok ? r.json() : { blobEnabled: false }));
+      const form = new FormData();
+      form.append("file", file);
+      const headers = await aiHeaders();
+      const res = await fetch("/api/ai/ingest", {
+        method: "POST",
+        headers,
+        body: form,
+      });
 
-      let res: Response;
-      if (cfg.blobEnabled && file.size > 3.5 * 1024 * 1024) {
-        const blob = await blobUpload(file.name, file, {
-          access: "public",
-          handleUploadUrl: "/api/upload/blob",
-        });
-        res = await fetch(`/api/notebooks/${notebookId}/sources`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            blobUrl: blob.url,
-            name: file.name,
-            mime: file.type || "application/pdf",
-            size: file.size,
-          }),
-        });
-      } else {
-        const form = new FormData();
-        form.append("file", file);
-        res = await fetch(`/api/notebooks/${notebookId}/sources`, {
-          method: "POST",
-          body: form,
-        });
-      }
-
-      const data = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || t("common.error"));
+        if (res.status === 413) {
+          setError("File is larger than 4 MB. Try compressing the PDF or pasting text.");
+        } else {
+          setError(body.error || t("common.error"));
+        }
         setBusy(false);
         return;
       }
-      await onAdded();
+
+      const src: LocalSource = {
+        id: clientId(),
+        name: body.name || file.name,
+        mime: body.mime || file.type || "application/octet-stream",
+        size: Number(body.size || file.size),
+        status: "ready",
+        error: null,
+        markdown: body.markdown || "",
+        sections: (body.sections || []).map((s: { title: string; content: string }, idx: number) => ({
+          id: clientId(),
+          idx,
+          title: s.title,
+          content: s.content,
+        })),
+        createdAt: Date.now(),
+      };
+
+      await onAdded(src);
       onClose();
     } catch (e) {
       setError((e as Error)?.message || t("common.error"));
@@ -87,21 +90,40 @@ export function AddSourceModal({
     setStatusMsg(t("sources.status.processing"));
 
     try {
-      const res = await fetch(`/api/notebooks/${notebookId}/sources`, {
+      const headers = await aiHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/ai/ingest", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           name: pasteTitle.trim() || "Pasted notes",
           text: pasteText.trim(),
         }),
       });
-      const data = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || t("common.error"));
+        setError(body.error || t("common.error"));
         setBusy(false);
         return;
       }
-      await onAdded();
+
+      const src: LocalSource = {
+        id: clientId(),
+        name: body.name || pasteTitle.trim() || "Pasted notes",
+        mime: "text/markdown",
+        size: Number(body.size || pasteText.length),
+        status: "ready",
+        error: null,
+        markdown: body.markdown || "",
+        sections: (body.sections || []).map((s: { title: string; content: string }, idx: number) => ({
+          id: clientId(),
+          idx,
+          title: s.title,
+          content: s.content,
+        })),
+        createdAt: Date.now(),
+      };
+
+      await onAdded(src);
       onClose();
     } catch (e) {
       setError((e as Error)?.message || t("common.error"));
@@ -155,7 +177,7 @@ export function AddSourceModal({
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                handleFiles(e.dataTransfer.files);
+                void handleFiles(e.dataTransfer.files);
               }}
               onClick={() => !busy && fileRef.current?.click()}
               className="rounded-2xl border-2 border-dashed border-line hover:border-accent/60 bg-bg p-8 text-center cursor-pointer transition-colors"
@@ -165,7 +187,7 @@ export function AddSourceModal({
                 type="file"
                 accept=".pdf,.txt,.md,image/*"
                 className="hidden"
-                onChange={(e) => handleFiles(e.target.files)}
+                onChange={(e) => void handleFiles(e.target.files)}
               />
               {busy ? (
                 <div className="flex flex-col items-center gap-3 py-2">
@@ -178,7 +200,7 @@ export function AddSourceModal({
                     <Upload className="w-6 h-6" />
                   </div>
                   <p className="text-sm font-medium text-ink mb-1">{t("sources.upload")}</p>
-                  <p className="text-xs text-muted">{t("sources.uploadHint")}</p>
+                  <p className="text-xs text-muted">{t("sources.uploadHint")} (≤ 4 MB)</p>
                 </>
               )}
             </div>
@@ -201,7 +223,7 @@ export function AddSourceModal({
               />
               <button
                 type="button"
-                onClick={handlePasteSubmit}
+                onClick={() => void handlePasteSubmit()}
                 disabled={busy || !pasteText.trim()}
                 className="w-full h-11 rounded-xl bg-accent text-white text-sm font-medium inline-flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >

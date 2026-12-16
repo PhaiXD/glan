@@ -22,14 +22,17 @@ import {
   type BoardSubmission,
   type WhiteboardAction,
 } from "@/components/workspace/WorkspaceContext";
-import type { ChatMessage, PublicCheck } from "@/lib/types";
+import { applyConfirmedSkip, type StoredCheckpointStatus } from "@/lib/tutor/state";
+import { aiHeaders } from "@/lib/local/aiFetch";
+import { clientId } from "@/lib/local/db";
+import type { LocalCheck, LocalCheckpoint } from "@/lib/local/types";
+import type { ChatMessage } from "@/lib/types";
 
 export function TutorChat() {
   const { t } = useI18n();
   const {
-    data,
-    setData,
-    refresh,
+    notebook,
+    mutateNotebook,
     setStudioTab,
     setMobilePane,
     enqueueBoardActions,
@@ -44,20 +47,23 @@ export function TutorChat() {
   const [showSkipModal, setShowSkipModal] = useState(false);
 
   const endRef = useRef<HTMLDivElement | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const nbRef = useRef(notebook);
+  useEffect(() => {
+    nbRef.current = notebook;
+  }, [notebook]);
 
   const activeCp =
-    data.checkpoints.find((c) => c.id === data.notebook.activeCheckpointId) ??
-    data.checkpoints.find((c) => c.status === "pending") ??
+    notebook.checkpoints.find((c) => c.id === notebook.activeCheckpointId) ??
+    notebook.checkpoints.find((c) => c.status === "pending") ??
     null;
 
-  const activeCheck = data.activeCheck;
-  const totalCp = data.checkpoints.length;
-  const allMastered = totalCp > 0 && data.checkpoints.every((c) => c.status === "mastered");
+  const activeCheck = notebook.activeCheck;
+  const totalCp = notebook.checkpoints.length;
+  const allMastered = totalCp > 0 && notebook.checkpoints.every((c) => c.status === "mastered");
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [data.messages.length, streamText, phase, activeCheck?.id]);
+  }, [notebook.messages.length, streamText, phase, activeCheck?.id]);
 
   const sendTurn = useCallback(
     async (payload: {
@@ -72,33 +78,89 @@ export function TutorChat() {
       setStreamText("");
       setPhase("thinking");
 
-      const optimisticText =
-        payload.text?.trim() ||
-        (payload.board ? t("chat.boardAttached") : "");
+      const snap = nbRef.current;
+      const targetCp =
+        snap.checkpoints.find((c) => c.id === (payload.checkpointId || snap.activeCheckpointId)) ??
+        snap.checkpoints.find((c) => c.status === "pending") ??
+        null;
 
-      if (optimisticText) {
-        const tempMsg: ChatMessage = {
-          id: "temp-" + Date.now(),
-          notebookId: data.notebook.id,
-          checkpointId: payload.checkpointId ?? activeCp?.id ?? null,
+      // Append user / quick-action message locally right away (0ms!)
+      const userContent =
+        payload.text?.trim() ||
+        (payload.board
+          ? snap.language === "th"
+            ? "ส่งคำตอบจากไวท์บอร์ดแล้ว"
+            : "Submitted my answer on the whiteboard."
+          : payload.action === "hint"
+            ? snap.language === "th"
+              ? "ขอคำใบ้หน่อยได้ไหม?"
+              : "Can I get a hint?"
+            : payload.action === "stuck"
+              ? snap.language === "th"
+                ? "ฉันติดอยู่ ช่วยไกด์วิธีคิดหน่อยได้ไหม?"
+                : "I'm stuck — can you help me think through this?"
+              : payload.action === "explain"
+                ? snap.language === "th"
+                  ? "ช่วยอธิบายเรื่องนี้ในอีกมุมหนึ่งได้ไหม?"
+                  : "Can you explain this in a different way?"
+                : "");
+
+      const historySnapshot = snap.messages
+        .filter((m) => (m.role === "user" || m.role === "tutor") && m.content.trim())
+        .slice(-14)
+        .map((m) => ({ role: m.role as "user" | "tutor", content: m.content }));
+
+      if (userContent) {
+        const userMsg: ChatMessage = {
+          id: clientId(),
+          notebookId: snap.id,
+          checkpointId: targetCp?.id ?? null,
           role: "user",
           kind: "text",
-          content: optimisticText,
+          content: userContent,
           meta: payload.board ? { hasBoard: true } : null,
           createdAt: Date.now(),
         };
-        setData((prev) => ({ ...prev, messages: [...prev.messages, tempMsg] }));
+        await mutateNotebook((prev) => ({
+          ...prev,
+          messages: [...prev.messages, userMsg],
+        }));
       }
 
-      const controller = new AbortController();
-      abortRef.current = controller;
+      // Assemble compact relevant source context for the target checkpoint
+      const allSections = snap.sources.flatMap((s) => s.sections);
+      const wantedIds = targetCp && targetCp.sectionIds.length > 0 ? new Set(targetCp.sectionIds) : null;
+      const picked = wantedIds ? allSections.filter((s) => wantedIds.has(s.id)) : allSections;
+      const sourceContext = (picked.length > 0 ? picked : allSections)
+        .map((s) => `### ${s.title}\n${s.content.slice(0, 4500)}`)
+        .join("\n\n")
+        .slice(0, 32_000);
 
       try {
-        const res = await fetch(`/api/notebooks/${data.notebook.id}/tutor`, {
+        const headers = await aiHeaders({ "Content-Type": "application/json" });
+        const res = await fetch("/api/ai/tutor", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: controller.signal,
+          headers,
+          body: JSON.stringify({
+            language: snap.language,
+            text: payload.text,
+            action: payload.action,
+            checkpointId: payload.checkpointId,
+            activeCheckpointId: snap.activeCheckpointId,
+            checkpoints: snap.checkpoints.map((c: LocalCheckpoint) => ({
+              id: c.id,
+              idx: c.idx,
+              title: c.title,
+              objective: c.objective,
+              keyPoints: c.keyPoints,
+              status: c.status,
+              sealedMastery: c.sealedMastery,
+            })),
+            activeCheck: snap.activeCheck,
+            sourceContext,
+            history: historySnapshot,
+            board: payload.board,
+          }),
         });
 
         if (!res.ok || !res.body) {
@@ -112,6 +174,20 @@ export function TutorChat() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = "";
+        let accumulatedText = "";
+        const accumulatedBoard: WhiteboardAction[] = [];
+        let newCheck: LocalCheck | null = null;
+        let sawUnlock = false;
+        let nextActiveId = snap.activeCheckpointId;
+        const newSystemMsgs: ChatMessage[] = [];
+        let updatedCps = snap.checkpoints;
+        let updatedCheck = snap.activeCheck;
+
+        if (payload.action === "hint" || payload.action === "stuck" || payload.action === "explain") {
+          if (updatedCheck) {
+            updatedCheck = { ...updatedCheck, hintLevel: Math.min(3, updatedCheck.hintLevel + 1) };
+          }
+        }
 
         while (true) {
           const { done, value } = await reader.read();
@@ -140,19 +216,56 @@ export function TutorChat() {
             if (eventType === "status") {
               setPhase((parsed.phase as "evaluating" | "thinking") || "thinking");
             } else if (eventType === "delta") {
-              setStreamText((prev) => prev + String(parsed.text || ""));
+              const chunk = String(parsed.text || "");
+              accumulatedText += chunk;
+              setStreamText(accumulatedText);
             } else if (eventType === "board") {
               const actions = (parsed.actions || []) as WhiteboardAction[];
               if (actions.length > 0) {
+                accumulatedBoard.push(...actions);
                 enqueueBoardActions(actions);
                 setStudioTab("whiteboard");
               }
             } else if (eventType === "check") {
-              const chk = parsed.check as PublicCheck;
-              setData((prev) => ({ ...prev, activeCheck: chk }));
+              newCheck = parsed.check as LocalCheck;
+              updatedCheck = newCheck;
             } else if (eventType === "verdict") {
-              if (parsed.unlocked) {
-                setData((prev) => ({ ...prev, activeCheck: null }));
+              const v = String(parsed.verdict || "fail");
+              const unlocked = Boolean(parsed.unlocked);
+              const cpId = String(parsed.checkpointId || "");
+              const misconceptions = (parsed.misconceptions as string[]) || [];
+              const nextHint = Number(parsed.nextHintLevel || 0);
+
+              newSystemMsgs.push({
+                id: clientId(),
+                notebookId: snap.id,
+                checkpointId: cpId,
+                role: "system",
+                kind: "verdict",
+                content: v,
+                meta: { verdict: v, unlocked, misconceptions },
+                createdAt: Date.now(),
+              });
+
+              if (unlocked) {
+                sawUnlock = true;
+                nextActiveId = (parsed.nextCheckpointId as string | null) ?? nextActiveId;
+                updatedCheck = null;
+                updatedCps = updatedCps.map((c) =>
+                  c.id === cpId ? { ...c, status: "mastered", attempts: c.attempts + 1, masteredAt: Date.now() } : c,
+                );
+              } else {
+                updatedCps = updatedCps.map((c) => (c.id === cpId ? { ...c, attempts: c.attempts + 1 } : c));
+                if (updatedCheck) {
+                  updatedCheck = { ...updatedCheck, attempts: updatedCheck.attempts + 1, hintLevel: nextHint };
+                }
+              }
+            } else if (eventType === "done") {
+              if (!accumulatedText && typeof parsed.fullText === "string") {
+                accumulatedText = parsed.fullText;
+              }
+              if (parsed.activeCheckpointId !== undefined) {
+                nextActiveId = (parsed.activeCheckpointId as string | null) ?? nextActiveId;
               }
             } else if (eventType === "error") {
               setError(String(parsed.message || t("common.error")));
@@ -160,19 +273,39 @@ export function TutorChat() {
           }
         }
 
-        await refresh();
+        // Persist the entire completed turn into IndexedDB (0ms + triggers Drive sync!)
+        const tutorMsg: ChatMessage | null = accumulatedText.trim()
+          ? {
+              id: clientId(),
+              notebookId: snap.id,
+              checkpointId: nextActiveId ?? targetCp?.id ?? null,
+              role: "tutor",
+              kind: "text",
+              content: accumulatedText,
+              meta: {
+                ...(accumulatedBoard.length > 0 ? { boardActions: accumulatedBoard } : {}),
+                ...(newCheck ? { checkId: newCheck.id } : {}),
+              },
+              createdAt: Date.now(),
+            }
+          : null;
+
+        await mutateNotebook((prev) => ({
+          ...prev,
+          checkpoints: updatedCps,
+          activeCheckpointId: sawUnlock ? nextActiveId : prev.activeCheckpointId,
+          activeCheck: newCheck ?? updatedCheck,
+          messages: [...prev.messages, ...newSystemMsgs, ...(tutorMsg ? [tutorMsg] : [])],
+        }));
       } catch (e) {
-        if ((e as Error)?.name !== "AbortError") {
-          setError((e as Error)?.message || t("common.error"));
-        }
+        setError((e as Error)?.message || t("common.error"));
       } finally {
         setBusy(false);
         setPhase(null);
         setStreamText("");
-        abortRef.current = null;
       }
     },
-    [busy, data.notebook.id, activeCp?.id, enqueueBoardActions, refresh, setData, setStudioTab, t],
+    [busy, enqueueBoardActions, mutateNotebook, setStudioTab, t],
   );
 
   useEffect(() => {
@@ -199,14 +332,31 @@ export function TutorChat() {
   async function confirmSkip() {
     if (!activeCp) return;
     setShowSkipModal(false);
-    const res = await fetch(`/api/notebooks/${data.notebook.id}/checkpoints/${activeCp.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "skip" }),
-    });
-    if (res.ok) {
-      await refresh();
-    }
+    const minimal = notebook.checkpoints.map((c) => ({
+      id: c.id,
+      idx: c.idx,
+      status: c.status as StoredCheckpointStatus,
+    }));
+    const outcome = applyConfirmedSkip({ checkpointId: activeCp.id, checkpoints: minimal });
+
+    const sysMsg: ChatMessage = {
+      id: clientId(),
+      notebookId: notebook.id,
+      checkpointId: activeCp.id,
+      role: "system",
+      kind: "event",
+      content: `Skipped "${activeCp.title}" (marked unverified — you can return anytime).`,
+      meta: { event: "skipped", checkpointId: activeCp.id },
+      createdAt: Date.now(),
+    };
+
+    await mutateNotebook((prev) => ({
+      ...prev,
+      checkpoints: prev.checkpoints.map((c) => (c.id === activeCp.id ? { ...c, status: outcome.newStatus } : c)),
+      activeCheckpointId: outcome.nextActiveCheckpointId,
+      activeCheck: prev.activeCheck?.checkpointId === activeCp.id ? null : prev.activeCheck,
+      messages: [...prev.messages, sysMsg],
+    }));
   }
 
   function openWhiteboard(replayActions?: WhiteboardAction[]) {
@@ -257,7 +407,7 @@ export function TutorChat() {
 
       {/* Messages feed */}
       <div className="flex-1 min-h-0 overflow-y-auto scroll-thin px-4 py-4 space-y-4">
-        {data.messages.length === 0 && !streamText && !busy ? (
+        {notebook.messages.length === 0 && !streamText && !busy ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8">
             <div className="w-12 h-12 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mb-3">
               <Sparkles className="w-6 h-6" />
@@ -268,7 +418,7 @@ export function TutorChat() {
                 <p className="text-xs text-muted max-w-sm mb-5 leading-relaxed">{activeCp.objective}</p>
                 <button
                   type="button"
-                  onClick={() => sendTurn({ action: "teach", checkpointId: activeCp.id })}
+                  onClick={() => void sendTurn({ action: "teach", checkpointId: activeCp.id })}
                   className="h-11 px-5 rounded-full bg-accent text-white text-sm font-medium inline-flex items-center gap-2 shadow-xs hover:opacity-95 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-white" />
@@ -281,7 +431,7 @@ export function TutorChat() {
           </div>
         ) : (
           <>
-            {data.messages.map((m) => {
+            {notebook.messages.map((m) => {
               if (m.kind === "verdict") {
                 const v = (m.meta?.verdict as string) || m.content;
                 const misconceptions = (m.meta?.misconceptions as string[]) || [];
@@ -300,7 +450,11 @@ export function TutorChat() {
                 return (
                   <div key={m.id} className={`rounded-2xl border px-3.5 py-2.5 text-xs ${style}`}>
                     <div className="flex items-center gap-2 font-semibold">
-                      {v === "pass" ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+                      {v === "pass" ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                      )}
                       <span>{label}</span>
                     </div>
                     {misconceptions.length > 0 && v !== "pass" && (
@@ -340,7 +494,6 @@ export function TutorChat() {
                 );
               }
 
-              // Tutor bubble
               const boardActions = (m.meta?.boardActions as WhiteboardAction[] | undefined) || [];
               return (
                 <div key={m.id} className="flex flex-col items-start gap-2">
@@ -354,14 +507,15 @@ export function TutorChat() {
                       className="h-8 px-3 rounded-full bg-accent-soft/70 text-accent text-xs font-medium inline-flex items-center gap-1.5 hover:bg-accent-soft cursor-pointer"
                     >
                       <PenTool className="w-3.5 h-3.5" />
-                      <span>{t("chat.boardDrawn")} · {t("chat.openBoard")}</span>
+                      <span>
+                        {t("chat.boardDrawn")} · {t("chat.openBoard")}
+                      </span>
                     </button>
                   )}
                 </div>
               );
             })}
 
-            {/* Streaming / busy state */}
             {busy && (
               <div className="flex flex-col items-start gap-2">
                 {streamText ? (
@@ -388,7 +542,7 @@ export function TutorChat() {
         <div ref={endRef} />
       </div>
 
-      {/* Pinned active check question card */}
+      {/* Pinned active check card */}
       {activeCheck && (
         <div className="mx-3 mb-2 rounded-2xl border border-accent/30 bg-accent-soft/35 px-3.5 py-3 shrink-0 space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -416,14 +570,14 @@ export function TutorChat() {
         </div>
       )}
 
-      {/* Quick actions row */}
+      {/* Quick actions */}
       <div className="px-3 pb-2 flex items-center gap-1.5 overflow-x-auto scroll-thin shrink-0">
         {activeCheck ? (
           <>
             <button
               type="button"
               disabled={busy}
-              onClick={() => sendTurn({ action: "hint" })}
+              onClick={() => void sendTurn({ action: "hint" })}
               className="h-9 px-3 rounded-full bg-panel-2 hover:bg-accent-soft text-xs font-medium text-ink inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
             >
               <Lightbulb className="w-3.5 h-3.5 text-warn" />
@@ -432,7 +586,7 @@ export function TutorChat() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => sendTurn({ action: "stuck" })}
+              onClick={() => void sendTurn({ action: "stuck" })}
               className="h-9 px-3 rounded-full bg-panel-2 hover:bg-accent-soft text-xs font-medium text-ink inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
             >
               <HelpCircle className="w-3.5 h-3.5 text-accent" />
@@ -441,7 +595,7 @@ export function TutorChat() {
             <button
               type="button"
               disabled={busy}
-              onClick={() => sendTurn({ action: "explain" })}
+              onClick={() => void sendTurn({ action: "explain" })}
               className="h-9 px-3 rounded-full bg-panel-2 hover:bg-accent-soft text-xs font-medium text-ink inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5 text-muted" />
@@ -461,11 +615,11 @@ export function TutorChat() {
           <button
             type="button"
             disabled={busy}
-            onClick={() => sendTurn({ action: "teach", checkpointId: activeCp.id })}
+            onClick={() => void sendTurn({ action: "teach", checkpointId: activeCp.id })}
             className="h-9 px-3.5 rounded-full bg-accent-soft text-accent text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50 cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-accent" />
-            <span>{data.messages.length === 0 ? t("chat.start") : t("chat.testMe")}</span>
+            <span>{notebook.messages.length === 0 ? t("chat.start") : t("chat.testMe")}</span>
           </button>
         ) : null}
       </div>
@@ -494,7 +648,6 @@ export function TutorChat() {
         </div>
       </div>
 
-      {/* Skip warning dialog */}
       {showSkipModal && activeCp && (
         <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-3xl bg-panel border border-line shadow-xl p-6 space-y-4">
@@ -517,7 +670,7 @@ export function TutorChat() {
               </button>
               <button
                 type="button"
-                onClick={confirmSkip}
+                onClick={() => void confirmSkip()}
                 className="h-10 px-4 rounded-xl bg-warn text-white text-xs font-medium hover:opacity-95 cursor-pointer"
               >
                 {t("chat.skipConfirm")}

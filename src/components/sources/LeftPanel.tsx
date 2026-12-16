@@ -19,53 +19,120 @@ import {
 import { useI18n } from "@/lib/i18n/provider";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
 import { getVisualState, type StoredCheckpointStatus } from "@/lib/tutor/state";
-import type { PublicCheckpoint, SourceItem } from "@/lib/types";
+import { aiHeaders } from "@/lib/local/aiFetch";
+import { clientId } from "@/lib/local/db";
+import type { LocalCheckpoint, LocalModule, LocalSource } from "@/lib/local/types";
 import { AddSourceModal } from "./AddSourceModal";
 import { SourceViewerModal } from "./SourceViewerModal";
 
 export function LeftPanel() {
   const { t } = useI18n();
-  const { data, refresh, triggerChat } = useWorkspace();
+  const { notebook, mutateNotebook, triggerChat } = useWorkspace();
   const [showAdd, setShowAdd] = useState(false);
-  const [viewingSource, setViewingSource] = useState<SourceItem | null>(null);
+  const [viewingSource, setViewingSource] = useState<LocalSource | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [buildingRoadmap, setBuildingRoadmap] = useState(false);
   const [roadmapErr, setRoadmapErr] = useState("");
-  const [testOutTarget, setTestOutTarget] = useState<PublicCheckpoint | null>(null);
+  const [testOutTarget, setTestOutTarget] = useState<LocalCheckpoint | null>(null);
 
-  const readySources = data.sources.filter((s) => s.status === "ready");
-  const totalCp = data.checkpoints.length;
-  const masteredCp = data.checkpoints.filter((c) => c.status === "mastered").length;
+  const readySources = notebook.sources.filter((s) => s.status === "ready");
+  const totalCp = notebook.checkpoints.length;
+  const masteredCp = notebook.checkpoints.filter((c) => c.status === "mastered").length;
   const progressPct = totalCp > 0 ? Math.round((masteredCp / totalCp) * 100) : 0;
 
-  const minimalCheckpoints = data.checkpoints.map((c) => ({
+  const minimalCheckpoints = notebook.checkpoints.map((c) => ({
     id: c.id,
     idx: c.idx,
     status: c.status as StoredCheckpointStatus,
   }));
 
-  async function retrySource(sourceId: string) {
-    await fetch(`/api/notebooks/${data.notebook.id}/sources/${sourceId}`, { method: "POST" });
-    await refresh();
+  async function addSource(src: LocalSource) {
+    await mutateNotebook((prev) => ({
+      ...prev,
+      sources: [...prev.sources, src],
+    }));
   }
 
   async function deleteSource(sourceId: string) {
-    await fetch(`/api/notebooks/${data.notebook.id}/sources/${sourceId}`, { method: "DELETE" });
-    await refresh();
+    await mutateNotebook((prev) => ({
+      ...prev,
+      sources: prev.sources.filter((s) => s.id !== sourceId),
+    }));
   }
 
   async function buildRoadmap(confirmRegenerate = false) {
     if (buildingRoadmap) return;
     if (confirmRegenerate && totalCp > 0 && !window.confirm(t("roadmap.regenerateConfirm"))) return;
+
+    const sections = readySources.flatMap((src) =>
+      src.sections.map((sec) => ({
+        id: sec.id,
+        sourceName: src.name,
+        title: sec.title,
+        content: sec.content,
+      })),
+    );
+    if (sections.length === 0) return;
+
     setBuildingRoadmap(true);
     setRoadmapErr("");
     try {
-      const res = await fetch(`/api/notebooks/${data.notebook.id}/syllabus`, { method: "POST" });
+      const headers = await aiHeaders({ "Content-Type": "application/json" });
+      const res = await fetch("/api/ai/syllabus", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ language: notebook.language, sections }),
+      });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
         setRoadmapErr(body.error || t("common.error"));
+        return;
       }
-      await refresh();
+
+      const modules: LocalModule[] = [];
+      const checkpoints: LocalCheckpoint[] = [];
+      let globalIdx = 0;
+
+      for (let mi = 0; mi < (body.modules || []).length; mi++) {
+        const m = body.modules[mi];
+        const modId = clientId();
+        modules.push({
+          id: modId,
+          idx: mi,
+          title: m.title,
+          summary: m.summary || "",
+        });
+        for (const cp of m.checkpoints || []) {
+          checkpoints.push({
+            id: clientId(),
+            moduleId: modId,
+            idx: globalIdx++,
+            title: cp.title,
+            objective: cp.objective,
+            keyPoints: cp.keyPoints || [],
+            sectionIds: cp.sectionIds || [],
+            sealedMastery: cp.sealedMastery || "",
+            status: "pending",
+            attempts: 0,
+            masteredAt: null,
+          });
+        }
+      }
+
+      const firstCpId = checkpoints[0]?.id ?? null;
+      const isDefaultTitle =
+        notebook.title === "Untitled notebook" || notebook.title === "สมุดไม่มีชื่อ";
+
+      await mutateNotebook((prev) => ({
+        ...prev,
+        title: isDefaultTitle && body.suggestedTitle ? body.suggestedTitle : prev.title,
+        syllabusStatus: "ready",
+        syllabusError: null,
+        modules,
+        checkpoints,
+        activeCheckpointId: firstCpId,
+        activeCheck: null,
+      }));
     } catch (e) {
       setRoadmapErr((e as Error)?.message || t("common.error"));
     } finally {
@@ -73,7 +140,7 @@ export function LeftPanel() {
     }
   }
 
-  async function onCheckpointClick(cp: PublicCheckpoint) {
+  async function onCheckpointClick(cp: LocalCheckpoint) {
     const visual = getVisualState(
       { id: cp.id, idx: cp.idx, status: cp.status as StoredCheckpointStatus },
       minimalCheckpoints,
@@ -84,17 +151,9 @@ export function LeftPanel() {
       return;
     }
 
-    // Select checkpoint on server and switch mobile view to chat
-    const res = await fetch(`/api/notebooks/${data.notebook.id}/checkpoints/${cp.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "select" }),
-    });
-    if (res.ok) {
-      await refresh();
-      if (visual === "mastered") {
-        triggerChat({ action: "review", checkpointId: cp.id });
-      }
+    await mutateNotebook((prev) => ({ ...prev, activeCheckpointId: cp.id }));
+    if (visual === "mastered") {
+      triggerChat({ action: "review", checkpointId: cp.id });
     }
   }
 
@@ -111,7 +170,7 @@ export function LeftPanel() {
             {sourcesOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
             <span>{t("panel.sources")}</span>
             <span className="px-1.5 py-0.5 rounded-full bg-panel-2 text-[11px] font-medium text-ink">
-              {data.sources.length}
+              {notebook.sources.length}
             </span>
           </button>
 
@@ -127,10 +186,10 @@ export function LeftPanel() {
 
         {sourcesOpen && (
           <div className="px-3 pb-3 max-h-48 overflow-y-auto scroll-thin space-y-1.5">
-            {data.sources.length === 0 ? (
+            {notebook.sources.length === 0 ? (
               <p className="text-xs text-muted px-1 py-2 leading-relaxed">{t("sources.empty")}</p>
             ) : (
-              data.sources.map((src) => (
+              notebook.sources.map((src) => (
                 <div
                   key={src.id}
                   className="group flex items-center gap-2 px-2.5 py-2 rounded-xl bg-bg hover:bg-panel-2 transition-colors"
@@ -142,36 +201,12 @@ export function LeftPanel() {
                     className="flex-1 min-w-0 text-left cursor-pointer"
                   >
                     <p className="text-xs font-medium text-ink truncate">{src.name}</p>
-                    <p className="text-[11px] text-muted flex items-center gap-1">
-                      {src.status === "processing" && <Loader2 className="w-3 h-3 animate-spin" />}
-                      <span
-                        className={
-                          src.status === "ready"
-                            ? "text-ok"
-                            : src.status === "error"
-                              ? "text-bad"
-                              : "text-muted"
-                        }
-                      >
-                        {t(`sources.status.${src.status}`)}
-                      </span>
-                    </p>
+                    <p className="text-[11px] text-ok">{t(`sources.status.${src.status}`)}</p>
                   </button>
-
-                  {src.status === "error" && (
-                    <button
-                      type="button"
-                      onClick={() => retrySource(src.id)}
-                      title={t("common.retry")}
-                      className="w-8 h-8 rounded-lg hover:bg-panel flex items-center justify-center text-muted hover:text-accent cursor-pointer"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                    </button>
-                  )}
 
                   <button
                     type="button"
-                    onClick={() => deleteSource(src.id)}
+                    onClick={() => void deleteSource(src.id)}
                     title={t("sources.remove")}
                     className="w-8 h-8 rounded-lg hover:bg-bad-soft flex items-center justify-center text-muted hover:text-bad cursor-pointer"
                   >
@@ -199,7 +234,7 @@ export function LeftPanel() {
           {readySources.length > 0 && totalCp > 0 && (
             <button
               type="button"
-              onClick={() => buildRoadmap(true)}
+              onClick={() => void buildRoadmap(true)}
               disabled={buildingRoadmap}
               title={t("roadmap.regenerate")}
               className="w-8 h-8 rounded-full hover:bg-panel-2 flex items-center justify-center text-muted hover:text-ink cursor-pointer"
@@ -231,7 +266,7 @@ export function LeftPanel() {
               {readySources.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => buildRoadmap(false)}
+                  onClick={() => void buildRoadmap(false)}
                   className="h-10 px-4 rounded-full bg-accent text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-xs hover:opacity-95 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
@@ -240,8 +275,8 @@ export function LeftPanel() {
               )}
             </div>
           ) : (
-            data.modules.map((mod) => {
-              const cps = data.checkpoints.filter((c) => c.moduleId === mod.id);
+            notebook.modules.map((mod) => {
+              const cps = notebook.checkpoints.filter((c) => c.moduleId === mod.id);
               return (
                 <div key={mod.id} className="space-y-1.5">
                   <div className="px-1">
@@ -255,13 +290,13 @@ export function LeftPanel() {
                         { id: cp.id, idx: cp.idx, status: cp.status as StoredCheckpointStatus },
                         minimalCheckpoints,
                       );
-                      const isSelected = data.notebook.activeCheckpointId === cp.id;
+                      const isSelected = notebook.activeCheckpointId === cp.id;
 
                       return (
                         <button
                           key={cp.id}
                           type="button"
-                          onClick={() => onCheckpointClick(cp)}
+                          onClick={() => void onCheckpointClick(cp)}
                           className={`w-full text-left px-3 py-2.5 rounded-xl border transition-all flex items-start gap-2.5 cursor-pointer ${
                             isSelected
                               ? "bg-accent-soft/60 border-accent/50"
@@ -295,17 +330,9 @@ export function LeftPanel() {
         </div>
       </div>
 
-      {showAdd && (
-        <AddSourceModal
-          notebookId={data.notebook.id}
-          onClose={() => setShowAdd(false)}
-          onAdded={refresh}
-        />
-      )}
-
+      {showAdd && <AddSourceModal onClose={() => setShowAdd(false)} onAdded={addSource} />}
       {viewingSource && <SourceViewerModal source={viewingSource} onClose={() => setViewingSource(null)} />}
 
-      {/* Test-out dialog for locked checkpoints */}
       {testOutTarget && (
         <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-3xl bg-panel border border-line shadow-xl p-6 space-y-4">
