@@ -334,7 +334,12 @@ export function LeftPanel() {
       {viewingSource && <SourceViewerModal source={viewingSource} onClose={() => setViewingSource(null)} />}
 
       {testOutTarget && (
-        <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTestOutTarget(null);
+          }}
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
           <div className="w-full max-w-sm rounded-3xl bg-panel border border-line shadow-xl p-6 space-y-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent flex items-center justify-center shrink-0">

@@ -34,8 +34,14 @@ interface DriveCtx {
 
 const DriveContext = createContext<DriveCtx | null>(null);
 
-export function DriveProvider({ children }: { children: React.ReactNode }) {
-  const clientId = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "").trim();
+export function DriveProvider({
+  clientId: serverClientId = "",
+  children,
+}: {
+  clientId?: string;
+  children: React.ReactNode;
+}) {
+  const clientId = (serverClientId || process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "").trim();
   const googleConfigured = Boolean(clientId);
 
   const [user, setUser] = useState<GoogleUser | null>(null);

@@ -28,11 +28,16 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const store = await cookies();
   const locale: Locale = store.get(LOCALE_COOKIE)?.value === "th" ? "th" : "en";
+  const googleClientId = (
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
+    process.env.GOOGLE_CLIENT_ID ||
+    ""
+  ).trim();
   return (
     <html lang={locale} className={`${inter.variable} ${thai.variable} h-full antialiased`}>
       <body className="h-full">
         <LocaleProvider initial={locale}>
-          <DriveProvider>{children}</DriveProvider>
+          <DriveProvider clientId={googleClientId}>{children}</DriveProvider>
         </LocaleProvider>
       </body>
     </html>

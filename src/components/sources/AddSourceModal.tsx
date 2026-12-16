@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Upload, FileText, X, Loader2 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { aiHeaders } from "@/lib/local/aiFetch";
@@ -131,8 +131,21 @@ export function AddSourceModal({
     }
   }
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+    >
       <div className="w-full max-w-lg rounded-3xl bg-panel border border-line shadow-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-line flex items-center justify-between">
           <h2 className="text-base font-semibold text-ink">{t("sources.add")}</h2>
