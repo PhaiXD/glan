@@ -261,7 +261,7 @@ export function TutorChat() {
                 }
               }
             } else if (eventType === "done") {
-              if (!accumulatedText && typeof parsed.fullText === "string") {
+              if (typeof parsed.fullText === "string" && parsed.fullText.trim()) {
                 accumulatedText = parsed.fullText;
               }
               if (parsed.activeCheckpointId !== undefined) {
@@ -380,7 +380,9 @@ export function TutorChat() {
                 </span>
                 <h2 className="text-sm font-semibold text-ink truncate">{activeCp.title}</h2>
               </div>
-              <p className="text-xs text-muted truncate mt-0.5">{activeCp.objective}</p>
+              <p className="text-xs text-muted truncate mt-0.5">
+                <Markdown content={activeCp.objective} inline />
+              </p>
             </>
           ) : (
             <div className="flex items-center gap-2">
@@ -415,7 +417,9 @@ export function TutorChat() {
             {activeCp ? (
               <>
                 <h3 className="text-base font-semibold text-ink mb-1">{activeCp.title}</h3>
-                <p className="text-xs text-muted max-w-sm mb-5 leading-relaxed">{activeCp.objective}</p>
+                <div className="text-xs text-muted max-w-sm mb-5 leading-relaxed">
+                  <Markdown content={activeCp.objective} inline />
+                </div>
                 <button
                   type="button"
                   onClick={() => void sendTurn({ action: "teach", checkpointId: activeCp.id })}
@@ -460,7 +464,9 @@ export function TutorChat() {
                     {misconceptions.length > 0 && v !== "pass" && (
                       <ul className="mt-1.5 pl-6 list-disc space-y-0.5 opacity-90">
                         {misconceptions.map((g, i) => (
-                          <li key={i}>{g}</li>
+                          <li key={i}>
+                            <Markdown content={g} inline />
+                          </li>
                         ))}
                       </ul>
                     )}

@@ -13,60 +13,138 @@ export interface BoxRect {
 }
 
 /**
- * Converts common LaTeX notation into clean, legible Unicode math for Excalidraw canvas text
+ * Converts LaTeX notation into clean, legible Unicode math for Excalidraw canvas text
  * (works 100% reliably on iPad Safari & PNG exports without external font issues).
  */
 export function latexToPrettyText(latex: string): string {
   let s = latex.trim();
-  // \frac{a}{b} -> (a)/(b)
+  // Strip outer $ or \( \) delimiters if accidentally included
+  s = s.replace(/^\$\$?|\$\$?$/g, "").replace(/^\\\(|\\\)$/g, "").replace(/^\\\[|\\\]$/g, "").trim();
+  // Un-double JSON-escaped commands
+  s = s.replace(/\\\\([a-zA-Z{}])/g, "\\$1");
+
+  // Preserve escaped literal set braces \{ and \} using private-use placeholders
+  s = s.replace(/\\\{/g, "\uE010").replace(/\\\}/g, "\uE011");
+
+  // Expand nested fractions, roots, blackboard bold, and text wrappers
   for (let i = 0; i < 4; i++) {
-    s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
+    s = s.replace(/\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
+    s = s.replace(/\\sqrt\[([^{}\]]+)\]\{([^{}]+)\}/g, "$1√($2)");
     s = s.replace(/\\sqrt\{([^{}]+)\}/g, "√($1)");
+    s = s.replace(/\\(?:text|mathrm|mathbf|mathit|operatorname|mathcal)\{([^{}]+)\}/g, "$1");
+    s = s.replace(/\\overline\{([^{}]+)\}/g, "$1̄");
+    s = s.replace(/\\vec\{([^{}]+)\}/g, "$1⃗");
+    s = s.replace(/\\hat\{([^{}]+)\}/g, "$1̂");
   }
+
+  // Blackboard bold number sets
+  const bbMap: Record<string, string> = {
+    R: "ℝ",
+    N: "ℕ",
+    Z: "ℤ",
+    Q: "ℚ",
+    C: "ℂ",
+    P: "ℙ",
+    E: "𝔼",
+  };
+  s = s.replace(/\\mathbb\{([A-Z])\}/g, (_, ch: string) => bbMap[ch] ?? ch);
+
   const replacements: [RegExp, string][] = [
-    [/\\alpha/g, "α"],
-    [/\\beta/g, "β"],
-    [/\\gamma/g, "γ"],
-    [/\\delta/g, "δ"],
-    [/\\Delta/g, "Δ"],
-    [/\\theta/g, "θ"],
-    [/\\lambda/g, "λ"],
-    [/\\mu/g, "μ"],
-    [/\\pi/g, "π"],
-    [/\\sigma/g, "σ"],
-    [/\\Sigma/g, "Σ"],
-    [/\\omega/g, "ω"],
-    [/\\Omega/g, "Ω"],
-    [/\\infty/g, "∞"],
-    [/\\int/g, "∫"],
-    [/\\sum/g, "∑"],
-    [/\\prod/g, "∏"],
-    [/\\partial/g, "∂"],
-    [/\\nabla/g, "∇"],
-    [/\\pm/g, "±"],
-    [/\\times/g, "×"],
-    [/\\cdot/g, "·"],
-    [/\\div/g, "÷"],
-    [/\\leq|\\le/g, "≤"],
-    [/\\geq|\\ge/g, "≥"],
-    [/\\neq|\\ne/g, "≠"],
-    [/\\approx/g, "≈"],
-    [/\\rightarrow|\\to/g, "→"],
-    [/\\Rightarrow/g, "⇒"],
-    [/\\leftarrow/g, "←"],
-    [/\\leftrightarrow/g, "↔"],
-    [/\\in/g, "∈"],
-    [/\\subset/g, "⊂"],
-    [/\\cup/g, "∪"],
-    [/\\cap/g, "∩"],
-    [/\\forall/g, "∀"],
-    [/\\exists/g, "∃"],
+    // Set theory & logic (longer commands first!)
+    [/\\subseteq\b/g, "⊆"],
+    [/\\supseteq\b/g, "⊇"],
+    [/\\subset\b/g, "⊂"],
+    [/\\supset\b/g, "⊃"],
+    [/\\notin\b/g, "∉"],
+    [/\\in\b/g, "∈"],
+    [/\\emptyset\b|\\varnothing\b/g, "∅"],
+    [/\\setminus\b/g, "∖"],
+    [/\\cup\b|\\bigcup\b/g, "∪"],
+    [/\\cap\b|\\bigcap\b/g, "∩"],
+    [/\\forall\b/g, "∀"],
+    [/\\nexists\b/g, "∄"],
+    [/\\exists\b/g, "∃"],
+    [/\\land\b|\\wedge\b/g, "∧"],
+    [/\\lor\b|\\vee\b/g, "∨"],
+    [/\\lnot\b|\\neg\b/g, "¬"],
+    [/\\iff\b|\\Longleftrightarrow\b|\\Leftrightarrow\b/g, "⇔"],
+    [/\\implies\b|\\Longrightarrow\b|\\Rightarrow\b/g, "⇒"],
+    [/\\impliedby\b|\\Longleftarrow\b|\\Leftarrow\b/g, "⇐"],
+    [/\\leftrightarrow\b|\\longleftrightarrow\b/g, "↔"],
+    [/\\rightarrow\b|\\longrightarrow\b|\\to\b/g, "→"],
+    [/\\leftarrow\b|\\longleftarrow\b/g, "←"],
+    [/\\mapsto\b/g, "↦"],
+    [/\\therefore\b/g, "∴"],
+    [/\\because\b/g, "∵"],
+
+    // Greek letters (lowercase & uppercase)
+    [/\\alpha\b/g, "α"],
+    [/\\beta\b/g, "β"],
+    [/\\gamma\b/g, "γ"],
+    [/\\Gamma\b/g, "Γ"],
+    [/\\delta\b/g, "δ"],
+    [/\\Delta\b/g, "Δ"],
+    [/\\varepsilon\b|\\epsilon\b/g, "ε"],
+    [/\\zeta\b/g, "ζ"],
+    [/\\eta\b/g, "η"],
+    [/\\vartheta\b|\\theta\b/g, "θ"],
+    [/\\Theta\b/g, "Θ"],
+    [/\\iota\b/g, "ι"],
+    [/\\kappa\b/g, "κ"],
+    [/\\lambda\b/g, "λ"],
+    [/\\Lambda\b/g, "Λ"],
+    [/\\mu\b/g, "μ"],
+    [/\\nu\b/g, "ν"],
+    [/\\xi\b/g, "ξ"],
+    [/\\Xi\b/g, "Ξ"],
+    [/\\pi\b/g, "π"],
+    [/\\Pi\b/g, "Π"],
+    [/\\rho\b/g, "ρ"],
+    [/\\sigma\b/g, "σ"],
+    [/\\Sigma\b/g, "Σ"],
+    [/\\tau\b/g, "τ"],
+    [/\\upsilon\b/g, "υ"],
+    [/\\varphi\b|\\phi\b/g, "φ"],
+    [/\\Phi\b/g, "Φ"],
+    [/\\chi\b/g, "χ"],
+    [/\\psi\b/g, "ψ"],
+    [/\\Psi\b/g, "Ψ"],
+    [/\\omega\b/g, "ω"],
+    [/\\Omega\b/g, "Ω"],
+
+    // Calculus, operators & relations
+    [/\\infty\b/g, "∞"],
+    [/\\iint\b/g, "∬"],
+    [/\\oint\b/g, "∮"],
+    [/\\int\b/g, "∫"],
+    [/\\sum\b/g, "∑"],
+    [/\\prod\b/g, "∏"],
+    [/\\partial\b/g, "∂"],
+    [/\\nabla\b/g, "∇"],
+    [/\\pm\b/g, "±"],
+    [/\\mp\b/g, "∓"],
+    [/\\times\b/g, "×"],
+    [/\\cdot\b/g, "·"],
+    [/\\div\b/g, "÷"],
+    [/\\circ\b/g, "∘"],
+    [/\\oplus\b/g, "⊕"],
+    [/\\otimes\b/g, "⊗"],
+    [/\\leq\b|\\le\b/g, "≤"],
+    [/\\geq\b|\\ge\b/g, "≥"],
+    [/\\neq\b|\\ne\b/g, "≠"],
+    [/\\approx\b/g, "≈"],
+    [/\\equiv\b/g, "≡"],
+    [/\\cong\b/g, "≅"],
+    [/\\simeq\b/g, "≃"],
+    [/\\sim\b/g, "∼"],
+    [/\\propto\b/g, "∝"],
+    [/\\perp\b/g, "⊥"],
+    [/\\parallel\b/g, "∥"],
+    [/\\angle\b/g, "∠"],
+    [/\\degree\b|\^\\circ\b/g, "°"],
+    [/\\cdots\b|\\ldots\b|\\dots\b/g, "…"],
     [/\\left|\\right/g, ""],
-    [/\\text\{([^{}]+)\}/g, "$1"],
-    [/\\mathrm\{([^{}]+)\}/g, "$1"],
-    [/\\mathbf\{([^{}]+)\}/g, "$1"],
-    [/\\,/g, " "],
-    [/\\;/g, " "],
+    [/\\,|\\;|\\:|\\quad|\\qquad/g, " "],
   ];
   for (const [re, rep] of replacements) s = s.replace(re, rep);
 
@@ -83,14 +161,63 @@ export function latexToPrettyText(latex: string): string {
     "9": "⁹",
     "+": "⁺",
     "-": "⁻",
-    "n": "ⁿ",
-    "x": "ˣ",
+    "=": "⁼",
+    "(": "⁽",
+    ")": "⁾",
+    n: "ⁿ",
+    i: "ⁱ",
+    x: "ˣ",
+    T: "ᵀ",
   };
-  s = s.replace(/\^([0-9+\-nx])/g, (_, ch: string) => supMap[ch] ?? `^${ch}`);
-  s = s.replace(/\^\{([0-9+\-nx]+)\}/g, (_, grp: string) =>
-    [...grp].map((ch) => supMap[ch] ?? ch).join(""),
-  );
+  const subMap: Record<string, string> = {
+    "0": "₀",
+    "1": "₁",
+    "2": "₂",
+    "3": "₃",
+    "4": "₄",
+    "5": "₅",
+    "6": "₆",
+    "7": "₇",
+    "8": "₈",
+    "9": "₉",
+    "+": "₊",
+    "-": "₋",
+    "=": "₌",
+    "(": "₍",
+    ")": "₎",
+    a: "ₐ",
+    e: "ₑ",
+    i: "ᵢ",
+    j: "ⱼ",
+    k: "ₖ",
+    m: "ₘ",
+    n: "ₙ",
+    o: "ₒ",
+    p: "ₚ",
+    r: "ᵣ",
+    s: "ₛ",
+    t: "ₜ",
+    u: "ᵤ",
+    v: "ᵥ",
+    x: "ₓ",
+  };
+
+  s = s.replace(/\^([0-9+\-nixT])/g, (_, ch: string) => supMap[ch] ?? `^${ch}`);
+  s = s.replace(/\^\{([^{}]+)\}/g, (_, grp: string) => {
+    const chars = [...grp];
+    return chars.every((c) => supMap[c]) ? chars.map((c) => supMap[c]).join("") : `^(${grp})`;
+  });
+  s = s.replace(/_([0-9aeijkmnoprstuvx])/g, (_, ch: string) => subMap[ch] ?? `_${ch}`);
+  s = s.replace(/_\{([^{}]+)\}/g, (_, grp: string) => {
+    const chars = [...grp];
+    return chars.every((c) => subMap[c]) ? chars.map((c) => subMap[c]).join("") : `_${grp}`;
+  });
+
+  // Keep set literals `{1, 2, 3}` with braces while stripping grouping braces `{x}`
+  s = s.replace(/\{([^{}]*,[^{}]*)\}/g, "\uE010$1\uE011");
   s = s.replace(/[{}]/g, "");
+  s = s.replace(/\uE010/g, "{").replace(/\uE011/g, "}");
+
   return s.replace(/\s+/g, " ").trim();
 }
 
@@ -256,6 +383,14 @@ function gy(v: number | undefined, fallback = 1): number {
   return OFFSET_Y + n * GRID_Y;
 }
 
+function prettyCanvasLabel(raw: string): string {
+  if (!raw) return "";
+  if (raw.includes("\\") || raw.includes("$") || /\^[0-9{]/.test(raw)) {
+    return latexToPrettyText(raw);
+  }
+  return raw;
+}
+
 /**
  * Converts a single AI WhiteboardAction into Excalidraw element skeletons.
  * Maintains `boxMap` across actions so arrows/highlights can reference earlier IDs cleanly.
@@ -281,7 +416,7 @@ export function actionToSkeleton(
   if (action.type === "text") {
     const x = gx(action.x, 1);
     const y = gy(action.y, 1);
-    const text = String(action.text || "");
+    const text = prettyCanvasLabel(String(action.text || ""));
     boxMap.set(id, { x, y, w: Math.max(80, text.length * 10), h: 32 });
     return {
       kind: "add",
@@ -320,7 +455,7 @@ export function actionToSkeleton(
       roundness: action.type === "rect" ? { type: 3 } : undefined,
     };
     if (action.text) {
-      el.label = { text: action.text, fontSize: 16, strokeColor: "#1f1f1f" };
+      el.label = { text: prettyCanvasLabel(action.text), fontSize: 16, strokeColor: "#1f1f1f" };
     }
     return { kind: "add", skeletons: [el] };
   }
@@ -398,7 +533,7 @@ export function actionToSkeleton(
       strokeWidth: 2,
     };
     if (action.type === "arrow" && action.label) {
-      el.label = { text: action.label, fontSize: 14, strokeColor: "#5f6368" };
+      el.label = { text: prettyCanvasLabel(action.label), fontSize: 14, strokeColor: "#5f6368" };
     }
     return { kind: "add", skeletons: [el] };
   }

@@ -27,6 +27,7 @@ import type { ChatMessage } from "@/lib/types";
 import { AddSourceModal } from "./AddSourceModal";
 import { SourceViewerModal } from "./SourceViewerModal";
 import { PretestModal } from "./PretestModal";
+import { Markdown } from "@/components/ui/Markdown";
 
 export function LeftPanel() {
   const { t } = useI18n();
@@ -407,7 +408,9 @@ export function LeftPanel() {
                 <p className="text-xs text-muted">{t("roadmap.status.locked")}</p>
               </div>
             </div>
-            <p className="text-xs text-muted leading-relaxed">{testOutTarget.objective}</p>
+            <div className="text-xs text-muted leading-relaxed">
+              <Markdown content={testOutTarget.objective} inline />
+            </div>
             <p className="text-xs text-ink bg-panel-2 rounded-xl px-3 py-2.5">{t("roadmap.testOutHint")}</p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button

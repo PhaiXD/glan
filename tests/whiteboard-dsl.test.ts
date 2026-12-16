@@ -12,6 +12,8 @@ describe("whiteboard DSL", () => {
   it("converts LaTeX formulas into readable Unicode math", () => {
     assert.equal(latexToPrettyText("\\frac{dy}{dx} = 2x^2 + \\pi"), "(dy)/(dx) = 2x² + π");
     assert.equal(latexToPrettyText("\\int \\sqrt{x} \\, dx"), "∫ √(x) dx");
+    assert.equal(latexToPrettyText("A = \\{1, 2, 3\\} \\cap B = \\emptyset"), "A = {1, 2, 3} ∩ B = ∅");
+    assert.equal(latexToPrettyText("x_1 \\notin \\mathbb{R}, A \\subseteq B \\iff \\forall x"), "x₁ ∉ ℝ, A ⊆ B ⇔ ∀ x");
   });
 
   it("safely evaluates math expressions for plotting without eval", () => {

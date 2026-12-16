@@ -250,11 +250,14 @@ export default function ExcalidrawCanvas() {
       {formulas.length > 0 && (
         <div className="px-3 py-1.5 border-b border-line bg-accent-soft/25 flex items-center gap-2 overflow-x-auto scroll-thin shrink-0">
           <Sigma className="w-3.5 h-3.5 text-accent shrink-0" />
-          {formulas.map((f, i) => (
-            <div key={i} className="px-2.5 py-1 rounded-lg bg-panel border border-line text-xs shrink-0">
-              <Markdown content={`$${f}$`} />
-            </div>
-          ))}
+          {formulas.map((f, i) => {
+            const clean = f.trim().replace(/^\$\$?|\$\$?$/g, "");
+            return (
+              <div key={i} className="px-2.5 py-1 rounded-lg bg-panel border border-line text-xs shrink-0">
+                <Markdown content={`$${clean}$`} inline />
+              </div>
+            );
+          })}
         </div>
       )}
 

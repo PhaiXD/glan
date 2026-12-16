@@ -212,7 +212,9 @@ export function QuizPanel() {
                 {!ok && (
                   <p className="text-ink pl-6">
                     <span className="text-muted">Answer: </span>
-                    <strong>{q.correctAnswer}</strong>
+                    <strong className="font-semibold">
+                      <Markdown content={q.correctAnswer} inline />
+                    </strong>
                   </p>
                 )}
                 {q.explanation && (
@@ -331,7 +333,11 @@ export function QuizPanel() {
             {q.type === "mcq" && (
               <p className="font-semibold">{isMcqCorrect ? t("quiz.correct") : t("quiz.incorrect")}</p>
             )}
-            {q.type === "short" && <p className="font-semibold text-ink">Reference answer: {q.correctAnswer}</p>}
+            {q.type === "short" && (
+              <p className="font-semibold text-ink">
+                Reference answer: <Markdown content={q.correctAnswer} inline />
+              </p>
+            )}
             <div className="text-ink/90">
               <Markdown content={q.explanation} />
             </div>

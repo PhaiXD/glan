@@ -3,6 +3,7 @@ import { generate, generateStream } from "@/lib/gemini/client";
 import { ASK_CHECK_QUESTION_DECLARATION, WHITEBOARD_DRAW_DECLARATION } from "@/lib/gemini/tutorTools";
 import { newId } from "@/lib/id";
 import { evaluateStudentAnswer } from "./evaluator";
+import { stripLeakedToolCalls } from "@/lib/math/normalize";
 import {
   sealPayload,
   unsealPayload,
@@ -85,9 +86,11 @@ export type StatelessTutorEvent =
   | { type: "error"; message: string };
 
 function langInstruction(lang: TutorLanguage): string {
+  const mathAndToolRule =
+    "Format math strictly with KaTeX ($...$ inline, $$...$$ block; escape set braces as \\{1, 2, 3\\}). NEVER write tool names or pseudo-code like ask_check_question(...) or whiteboard_draw(...) in your visible message—use native function calling only.";
   return lang === "th"
-    ? "Respond in warm, natural Thai. Keep standard English technical/STEM terms in parentheses when helpful (e.g. กฎลูกโซ่ (Chain Rule)). Use $...$ and $$...$$ for math."
-    : "Respond in clear, encouraging, concise English. Use $...$ and $$...$$ for math.";
+    ? `Respond in warm, natural Thai. Keep standard English technical/STEM terms in parentheses when helpful (e.g. กฎลูกโซ่ (Chain Rule)). ${mathAndToolRule}`
+    : `Respond in clear, encouraging, concise English. ${mathAndToolRule}`;
 }
 
 function hintGuideline(level: number, lang: TutorLanguage): string {
@@ -611,6 +614,8 @@ async function runModelTurn(opts: {
     }
   }
 
+  fullText = stripLeakedToolCalls(fullText);
+
   if (!fullText.trim() && drewBoard) {
     const { response } = await generate({
       tier: "fast",
@@ -687,6 +692,8 @@ async function runModelTurn(opts: {
       }
     }
   }
+
+  fullText = stripLeakedToolCalls(fullText);
 
   if (shouldBuffer && opts.leakGuardAnswer) {
     if (detectAnswerLeak(fullText, opts.leakGuardAnswer) || !fullText.trim()) {
