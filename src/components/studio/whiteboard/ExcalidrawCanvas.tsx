@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Excalidraw, convertToExcalidrawElements, exportToBlob } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { Send, Trash2, Check, Loader2, Sigma } from "lucide-react";
@@ -95,24 +95,23 @@ export default function ExcalidrawCanvas() {
     };
   }, [apiReady, boardKey, data.notebook.id]);
 
-  const persistScene = useCallback(
-    async (elements: readonly Record<string, unknown>[], currentFormulas: string[]) => {
-      if (loadedKeyRef.current !== boardKey) return;
-      setSaveState("saving");
-      try {
-        const clean = elements.filter((e) => !e.isDeleted);
-        await fetch(`/api/notebooks/${data.notebook.id}/boards/${boardKey}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ scene: { elements: clean, formulas: currentFormulas } }),
-        });
-        setSaveState("saved");
-      } catch {
-        setSaveState("idle");
-      }
-    },
-    [boardKey, data.notebook.id],
-  );
+  const notebookId = data.notebook.id;
+
+  async function persistScene(elements: readonly Record<string, unknown>[], currentFormulas: string[]) {
+    if (loadedKeyRef.current !== boardKey) return;
+    setSaveState("saving");
+    try {
+      const clean = elements.filter((e) => !e.isDeleted);
+      await fetch(`/api/notebooks/${notebookId}/boards/${boardKey}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scene: { elements: clean, formulas: currentFormulas } }),
+      });
+      setSaveState("saved");
+    } catch {
+      setSaveState("idle");
+    }
+  }
 
   // Animate queued AI drawing actions onto Excalidraw step by step
   useEffect(() => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Eye, Pencil, Send, Check } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { Markdown } from "@/components/ui/Markdown";
@@ -10,13 +10,15 @@ export function NotesPanel() {
   const { t } = useI18n();
   const { data, setData, triggerChat } = useWorkspace();
   const [content, setContent] = useState(data.noteContent);
+  const [prevNbId, setPrevNbId] = useState(data.notebook.id);
   const [mode, setMode] = useState<"write" | "preview">("write");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
+  if (prevNbId !== data.notebook.id) {
+    setPrevNbId(data.notebook.id);
     setContent(data.noteContent);
-  }, [data.notebook.id, data.noteContent]);
+  }
 
   function onChange(val: string) {
     setContent(val);

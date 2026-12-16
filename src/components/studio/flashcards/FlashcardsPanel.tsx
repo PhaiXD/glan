@@ -30,13 +30,15 @@ export function FlashcardsPanel() {
   const [backDraft, setBackDraft] = useState("");
   const [error, setError] = useState("");
 
+  const [nowTs, setNowTs] = useState(0);
+
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(`/api/notebooks/${data.notebook.id}/flashcards`, { cache: "no-store" });
       if (res.ok) {
         const body = await res.json();
         setCards(body.cards || []);
+        setNowTs(body.now ?? Number.MAX_SAFE_INTEGER);
       }
     } finally {
       setLoading(false);
@@ -44,11 +46,26 @@ export function FlashcardsPanel() {
   }, [data.notebook.id]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    fetch(`/api/notebooks/${data.notebook.id}/flashcards`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!active) return;
+        if (body) {
+          setCards(body.cards || []);
+          setNowTs(body.now ?? Number.MAX_SAFE_INTEGER);
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [data.notebook.id]);
 
-  const now = Date.now();
-  const dueCards = cards.filter((c) => c.due <= now);
+  const dueCards = cards.filter((c) => c.due <= nowTs);
   const currentCard = dueCards[0] ?? null;
 
   async function generateCards() {
@@ -97,9 +114,10 @@ export function FlashcardsPanel() {
       body: JSON.stringify({ rating }),
     });
     if (res.ok) {
-      const { due } = await res.json();
+      const body = await res.json();
+      if (body.now) setNowTs(body.now);
       setCards((prev) =>
-        prev.map((c) => (c.id === currentCard.id ? { ...c, due } : c)).sort((a, b) => a.due - b.due),
+        prev.map((c) => (c.id === currentCard.id ? { ...c, due: body.due } : c)).sort((a, b) => a.due - b.due),
       );
     }
   }

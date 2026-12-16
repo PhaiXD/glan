@@ -29,7 +29,7 @@ export async function PATCH(
     .set({ fsrs: state, due })
     .where(eq(schema.flashcards.id, cardId));
 
-  return NextResponse.json({ ok: true, due, fsrs: state });
+  return NextResponse.json({ ok: true, due, fsrs: state, now: Date.now() });
 }
 
 export async function DELETE(

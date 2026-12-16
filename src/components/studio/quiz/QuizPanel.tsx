@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Sparkles, Loader2, CheckCircle2, XCircle, RotateCcw, ArrowRight } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { Markdown } from "@/components/ui/Markdown";
@@ -54,23 +54,25 @@ export function QuizPanel() {
   const [submitting, setSubmitting] = useState(false);
   const [finishedAttempt, setFinishedAttempt] = useState<QuizAttempt | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/notebooks/${data.notebook.id}/quizzes`, { cache: "no-store" });
-      if (res.ok) {
-        const body = await res.json();
-        setQuizzes(body.quizzes || []);
-        setAttempts(body.attempts || []);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [data.notebook.id]);
-
   useEffect(() => {
-    void load();
-  }, [load]);
+    let active = true;
+    fetch(`/api/notebooks/${data.notebook.id}/quizzes`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (!active) return;
+        if (body) {
+          setQuizzes(body.quizzes || []);
+          setAttempts(body.attempts || []);
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [data.notebook.id]);
 
   function startQuiz(q: Quiz) {
     setActiveQuiz(q);

@@ -49,7 +49,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
   const now = Date.now();
   const dueCount = cards.filter((c) => c.due <= now).length;
-  return NextResponse.json({ cards, dueCount });
+  return NextResponse.json({ cards, dueCount, now });
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {

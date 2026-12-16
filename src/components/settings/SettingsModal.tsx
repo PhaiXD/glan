@@ -34,25 +34,40 @@ export function SettingsModal({
   const [modelDeep, setModelDeep] = useState("");
   const [modelSyllabus, setModelSyllabus] = useState("");
 
-  async function fetchSettings() {
-    setLoading(true);
-    try {
-      const res = await fetch("/api/settings", { cache: "no-store" });
-      if (res.ok) {
-        const data: SettingsState = await res.json();
-        setInfo(data);
-        setModelFast(data.models.fast);
-        setModelDeep(data.models.deep);
-        setModelSyllabus(data.models.syllabus);
-        onUpdated?.(data.hasKey);
-      }
-    } finally {
-      setLoading(false);
+  async function reloadSettings() {
+    const res = await fetch("/api/settings", { cache: "no-store" });
+    if (res.ok) {
+      const data: SettingsState = await res.json();
+      setInfo(data);
+      setModelFast(data.models.fast);
+      setModelDeep(data.models.deep);
+      setModelSyllabus(data.models.syllabus);
+      onUpdated?.(data.hasKey);
     }
+    setLoading(false);
   }
 
   useEffect(() => {
-    void fetchSettings();
+    let active = true;
+    fetch("/api/settings", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: SettingsState | null) => {
+        if (!active) return;
+        if (data) {
+          setInfo(data);
+          setModelFast(data.models.fast);
+          setModelDeep(data.models.deep);
+          setModelSyllabus(data.models.syllabus);
+          onUpdated?.(data.hasKey);
+        }
+        setLoading(false);
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -86,7 +101,7 @@ export function SettingsModal({
       }
       setApiKey("");
       setMessage({ kind: "ok", text: t("settings.savedOk") });
-      await fetchSettings();
+      await reloadSettings();
     } finally {
       setBusy(false);
     }
@@ -102,7 +117,7 @@ export function SettingsModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clearKey: true }),
       });
-      await fetchSettings();
+      await reloadSettings();
     } finally {
       setBusy(false);
     }
@@ -126,7 +141,7 @@ export function SettingsModal({
       });
       if (res.ok) {
         setMessage({ kind: "ok", text: t("common.save") + " ✓" });
-        await fetchSettings();
+        await reloadSettings();
       }
     } finally {
       setBusy(false);
