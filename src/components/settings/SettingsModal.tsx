@@ -16,6 +16,7 @@ import {
   LogOut,
   Download,
   Upload,
+  Plus,
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { useDrive } from "@/lib/drive/provider";
@@ -26,7 +27,7 @@ import {
   saveLocalSettings,
 } from "@/lib/local/db";
 import { mergeBackups } from "@/lib/local/merge";
-import type { GlanBackupPayload } from "@/lib/local/types";
+import { getNormalizedApiKeys, type GlanBackupPayload } from "@/lib/local/types";
 
 function maskKey(k: string): string {
   const clean = k.trim();
@@ -46,9 +47,10 @@ export function SettingsModal({
   const { googleConfigured, user, syncState, syncError, signIn, signOut, syncNow } = useDrive();
 
   const [loading, setLoading] = useState(true);
-  const [savedKey, setSavedKey] = useState("");
+  const [savedKeys, setSavedKeys] = useState<string[]>([]);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [testingKey, setTestingKey] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [showModels, setShowModels] = useState(false);
   const [modelFast, setModelFast] = useState("");
@@ -60,7 +62,7 @@ export function SettingsModal({
     let active = true;
     getLocalSettings().then((s) => {
       if (!active) return;
-      setSavedKey(s.apiKey);
+      setSavedKeys(getNormalizedApiKeys(s));
       setModelFast(s.models.fast);
       setModelDeep(s.models.deep);
       setModelSyllabus(s.models.syllabus);
@@ -71,40 +73,103 @@ export function SettingsModal({
     };
   }, []);
 
-  async function handleTestAndSave() {
-    const clean = apiKeyDraft.trim();
-    if (!clean || busy) return;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  async function handleTestAndAdd() {
+    // Allow adding one key or pasting multiple keys separated by newlines/commas
+    const candidates = apiKeyDraft
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (candidates.length === 0 || busy) return;
+
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch("/api/ai/test-key", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ apiKey: clean }),
-      });
-      const body = await res.json().catch(() => ({}));
-      if (!res.ok || !body.ok) {
-        setMessage({ kind: "err", text: body.error || "Invalid Gemini API key." });
+      const validNew: string[] = [];
+      for (const candidate of candidates) {
+        if (savedKeys.includes(candidate)) continue;
+        const res = await fetch("/api/ai/test-key", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ apiKey: candidate }),
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.ok) {
+          setMessage({
+            kind: "err",
+            text: `${maskKey(candidate)}: ${body.error || "Invalid Gemini API key."}`,
+          });
+          setBusy(false);
+          return;
+        }
+        validNew.push(candidate);
+      }
+
+      if (validNew.length === 0) {
+        setMessage({
+          kind: "ok",
+          text: locale === "th" ? "คีย์นี้ถูกบันทึกไว้แล้ว" : "This API key is already saved.",
+        });
+        setApiKeyDraft("");
         setBusy(false);
         return;
       }
-      await saveLocalSettings({ apiKey: clean });
-      setSavedKey(clean);
+
+      const nextKeys = [...savedKeys, ...validNew];
+      await saveLocalSettings({ apiKeys: nextKeys });
+      setSavedKeys(nextKeys);
       setApiKeyDraft("");
-      onUpdated?.(true);
-      setMessage({ kind: "ok", text: t("settings.savedOk") });
+      onUpdated?.(nextKeys.length > 0);
+      setMessage({
+        kind: "ok",
+        text:
+          nextKeys.length > 1
+            ? locale === "th"
+              ? `บันทึกแล้ว! มี ${nextKeys.length} คีย์ (สลับอัตโนมัติเมื่อถึงลิมิต)`
+              : `Saved! ${nextKeys.length} keys active (auto-rotates on rate limit).`
+            : t("settings.savedOk"),
+      });
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleRemoveKey() {
+  async function handleTestSingle(key: string) {
+    if (testingKey) return;
+    setTestingKey(key);
+    setMessage(null);
+    try {
+      const res = await fetch("/api/ai/test-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey: key }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok && body.ok) {
+        setMessage({ kind: "ok", text: `${maskKey(key)} ✓ OK` });
+      } else {
+        setMessage({ kind: "err", text: `${maskKey(key)}: ${body.error || "Failed"}` });
+      }
+    } finally {
+      setTestingKey(null);
+    }
+  }
+
+  async function handleRemoveKey(keyToRemove: string) {
     if (busy) return;
     setBusy(true);
     try {
-      await saveLocalSettings({ apiKey: "" });
-      setSavedKey("");
-      onUpdated?.(false);
+      const nextKeys = savedKeys.filter((k) => k !== keyToRemove);
+      await saveLocalSettings({ apiKeys: nextKeys });
+      setSavedKeys(nextKeys);
+      onUpdated?.(nextKeys.length > 0);
     } finally {
       setBusy(false);
     }
@@ -151,30 +216,23 @@ export function SettingsModal({
       const current = await exportBackupPayload();
       const merged = mergeBackups(current, incoming);
       await replaceWithMergedBackup(merged);
-      setSavedKey(merged.settings.apiKey);
-      onUpdated?.(Boolean(merged.settings.apiKey));
+      const nextKeys = getNormalizedApiKeys(merged.settings);
+      setSavedKeys(nextKeys);
+      onUpdated?.(nextKeys.length > 0);
       setMessage({ kind: "ok", text: locale === "th" ? "นำเข้าข้อมูลสำเร็จ!" : "Backup imported!" });
     } catch {
       setMessage({ kind: "err", text: "Could not read backup file." });
     }
   }
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
-  const hasKey = Boolean(savedKey);
+  const hasKey = savedKeys.length > 0;
 
   return (
     <div
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4"
     >
       <div className="w-full max-w-lg max-h-[90dvh] rounded-3xl bg-panel border border-line shadow-xl flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-line flex items-center justify-between shrink-0">
@@ -204,7 +262,9 @@ export function SettingsModal({
                   <div className="flex items-center gap-2">
                     <Cloud className="w-4 h-4 text-accent" />
                     <span className="text-xs font-semibold text-ink">
-                      {locale === "th" ? "ซิงก์ Google Drive (โฟลเดอร์แอปแบบซ่อน)" : "Google Drive Sync (Hidden App Data)"}
+                      {locale === "th"
+                        ? "ซิงก์ Google Drive (โฟลเดอร์แอปแบบซ่อน)"
+                        : "Google Drive Sync (Hidden App Data)"}
                     </span>
                   </div>
                 </div>
@@ -213,7 +273,7 @@ export function SettingsModal({
                   <p className="text-[11px] text-muted leading-relaxed">
                     {locale === "th"
                       ? "ข้อมูลทั้งหมดถูกเก็บไว้ในเครื่องนี้ทันที (เร็ว 0ms) เพิ่ม NEXT_PUBLIC_GOOGLE_CLIENT_ID ใน Vercel เพื่อเปิดซิงก์ข้ามอุปกรณ์ผ่าน Google Drive ของแต่ละคน"
-                      : "All notebooks and your API key are saved instantly on this device (0ms). Add NEXT_PUBLIC_GOOGLE_CLIENT_ID in Vercel to enable private per-user Google Drive sync."}
+                      : "All notebooks and your API keys are saved instantly on this device (0ms). Add NEXT_PUBLIC_GOOGLE_CLIENT_ID in Vercel to enable private per-user Google Drive sync."}
                   </p>
                 ) : user ? (
                   <div className="space-y-2.5">
@@ -243,16 +303,16 @@ export function SettingsModal({
                     </div>
                     <p className="text-[11px] text-muted">
                       {locale === "th"
-                        ? "สมุด โน้ต ไวท์บอร์ด แฟลชการ์ด และ Gemini API key จะถูกซิงก์อัตโนมัติในพื้นที่ส่วนตัวของ Google Drive คุณ"
-                        : "Your notebooks, whiteboards, flashcards, and Gemini API key sync automatically to your private Google Drive appDataFolder."}
+                        ? "สมุด โน้ต ไวท์บอร์ด แฟลชการ์ด และ Gemini API keys จะถูกซิงก์อัตโนมัติในพื้นที่ส่วนตัวของ Google Drive คุณ"
+                        : "Your notebooks, whiteboards, flashcards, and Gemini API keys sync automatically to your private Google Drive appDataFolder."}
                     </p>
                   </div>
                 ) : (
                   <div className="space-y-2.5">
                     <p className="text-[11px] text-muted leading-relaxed">
                       {locale === "th"
-                        ? "เชื่อมต่อบัญชี Google ของคุณเพื่อเก็บสมุดและ Gemini API key ไว้ในโฟลเดอร์แอปแบบซ่อนใน Google Drive ส่วนตัว — ใช้ข้าม iPad และคอมพิวเตอร์ได้ทันที"
-                        : "Sign in with Google to sync your notebooks and Gemini API key to your own private hidden Google Drive folder — seamless across iPad and desktop."}
+                        ? "เชื่อมต่อบัญชี Google ของคุณเพื่อเก็บสมุดและ Gemini API keys ไว้ในโฟลเดอร์แอปแบบซ่อนใน Google Drive ส่วนตัว — ใช้ข้าม iPad และคอมพิวเตอร์ได้ทันที"
+                        : "Sign in with Google to sync your notebooks and Gemini API keys to your own private hidden Google Drive folder — seamless across iPad and desktop."}
                     </p>
                     <button
                       type="button"
@@ -268,47 +328,19 @@ export function SettingsModal({
                 {syncError && <p className="text-xs text-bad">{syncError}</p>}
               </div>
 
-              {/* Gemini API key status */}
-              <div
-                className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 ${
-                  hasKey ? "bg-ok-soft/50 border-ok/25" : "bg-warn-soft/60 border-warn/25"
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {hasKey ? (
-                    <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-warn shrink-0" />
-                  )}
-                  <div className="min-w-0">
-                    <p className={`text-xs font-semibold ${hasKey ? "text-ok" : "text-warn"}`}>
-                      {hasKey
-                        ? user
-                          ? t("settings.status.cloud")
-                          : t("settings.status.device")
-                        : t("settings.status.none")}
-                    </p>
-                    {hasKey && <p className="text-[11px] text-muted font-mono truncate">{maskKey(savedKey)}</p>}
-                  </div>
-                </div>
-
-                {hasKey && (
-                  <button
-                    type="button"
-                    onClick={handleRemoveKey}
-                    disabled={busy}
-                    title={t("settings.removeKey")}
-                    className="h-8 px-2.5 rounded-lg text-xs text-muted hover:text-bad hover:bg-bad-soft inline-flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Paste Gemini API Key */}
+              {/* Multi-Key Pool Status & List */}
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-ink">{t("settings.apiKey")}</label>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-xs font-semibold text-ink">{t("settings.apiKey")}</label>
+                    {savedKeys.length > 1 && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-ok-soft text-ok">
+                        {locale === "th"
+                          ? `${savedKeys.length} คีย์ · สลับอัตโนมัติ`
+                          : `${savedKeys.length} keys · Auto-failover`}
+                      </span>
+                    )}
+                  </div>
                   <a
                     href="https://aistudio.google.com/apikey"
                     target="_blank"
@@ -320,23 +352,96 @@ export function SettingsModal({
                   </a>
                 </div>
 
+                {!hasKey ? (
+                  <div className="rounded-2xl border border-warn/25 bg-warn-soft/60 px-4 py-3 flex items-center gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-warn shrink-0" />
+                    <p className="text-xs font-semibold text-warn">{t("settings.status.none")}</p>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {savedKeys.map((key, idx) => (
+                      <div
+                        key={key}
+                        className="rounded-2xl border border-ok/25 bg-ok-soft/45 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CheckCircle2 className="w-4 h-4 text-ok shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-ink">
+                              {locale === "th" ? `คีย์ #${idx + 1}` : `Key #${idx + 1}`}
+                              {idx === 0 && (
+                                <span className="ml-1.5 text-[10px] font-medium text-ok">
+                                  {locale === "th" ? "(หลัก)" : "(Primary)"}
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[11px] text-muted font-mono truncate">{maskKey(key)}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleTestSingle(key)}
+                            disabled={testingKey === key}
+                            className="h-7 px-2.5 rounded-lg bg-panel border border-line text-[11px] font-medium text-muted hover:text-ink cursor-pointer"
+                          >
+                            {testingKey === key ? "…" : locale === "th" ? "ทดสอบ" : "Test"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveKey(key)}
+                            disabled={busy}
+                            title={t("settings.removeKey")}
+                            className="w-7 h-7 rounded-lg text-muted hover:text-bad hover:bg-bad-soft flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Add another API key */}
                 <input
                   type="password"
                   value={apiKeyDraft}
                   onChange={(e) => setApiKeyDraft(e.target.value)}
-                  placeholder={t("settings.apiKeyPlaceholder")}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleTestAndAdd();
+                  }}
+                  placeholder={
+                    hasKey
+                      ? locale === "th"
+                        ? "เพิ่ม Gemini API key สำรองอีกตัว…"
+                        : "Add another backup Gemini API key…"
+                      : t("settings.apiKeyPlaceholder")
+                  }
                   autoComplete="off"
                   className="w-full h-11 px-3.5 rounded-xl bg-panel-2 border border-transparent focus:border-accent focus:bg-panel outline-none text-sm font-mono"
                 />
 
+                <p className="text-[11px] text-muted leading-relaxed">
+                  {locale === "th"
+                    ? "เพิ่มได้หลายคีย์ — หากคีย์หนึ่งติดลิมิต (429) ระบบจะสลับไปใช้คีย์ถัดไปโดยอัตโนมัติ"
+                    : "You can add multiple keys — if one hits a rate/quota limit (429), GLAN automatically switches to the next key."}
+                </p>
+
                 <button
                   type="button"
-                  onClick={handleTestAndSave}
+                  onClick={() => void handleTestAndAdd()}
                   disabled={busy || !apiKeyDraft.trim()}
                   className="w-full h-11 rounded-xl bg-accent text-white text-sm font-medium inline-flex items-center justify-center gap-2 hover:opacity-95 disabled:opacity-45 cursor-pointer"
                 >
-                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{t("settings.testAndSave")}</span>
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                  <span>
+                    {hasKey
+                      ? locale === "th"
+                        ? "ทดสอบและเพิ่มคีย์"
+                        : "Test & Add Key"
+                      : t("settings.testAndSave")}
+                  </span>
                 </button>
               </div>
 
@@ -354,7 +459,7 @@ export function SettingsModal({
               <div className="border-t border-line pt-4 flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={handleExportJson}
+                  onClick={() => void handleExportJson()}
                   className="flex-1 h-9 rounded-xl border border-line bg-bg hover:bg-panel-2 text-xs font-medium text-ink inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -419,7 +524,7 @@ export function SettingsModal({
                     </div>
                     <button
                       type="button"
-                      onClick={handleSaveModels}
+                      onClick={() => void handleSaveModels()}
                       disabled={busy}
                       className="h-9 px-4 rounded-xl bg-panel-2 hover:bg-accent-soft text-xs font-medium text-ink cursor-pointer"
                     >

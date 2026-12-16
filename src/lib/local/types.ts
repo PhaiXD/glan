@@ -8,12 +8,29 @@ export const DEFAULT_LOCAL_MODELS = {
 
 export interface LocalSettings {
   apiKey: string;
+  /** Multiple Gemini API keys for automatic failover on rate limits (429 / quota). */
+  apiKeys?: string[];
   models: {
     fast: string;
     deep: string;
     syllabus: string;
   };
   updatedAt: number;
+}
+
+export function getNormalizedApiKeys(settings: Pick<LocalSettings, "apiKey" | "apiKeys"> | null | undefined): string[] {
+  if (!settings) return [];
+  const raw = [...(Array.isArray(settings.apiKeys) ? settings.apiKeys : []), settings.apiKey || ""];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = String(item || "").trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
 }
 
 export interface LocalSourceSection {

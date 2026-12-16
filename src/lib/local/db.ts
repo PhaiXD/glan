@@ -2,6 +2,7 @@
 
 import {
   DEFAULT_LOCAL_MODELS,
+  getNormalizedApiKeys,
   type GlanBackupPayload,
   type LocalNotebook,
   type LocalSettings,
@@ -53,6 +54,7 @@ export function clientId(): string {
 export function defaultSettings(): LocalSettings {
   return {
     apiKey: "",
+    apiKeys: [],
     models: { ...DEFAULT_LOCAL_MODELS },
     updatedAt: 0,
   };
@@ -63,8 +65,10 @@ export async function getLocalSettings(): Promise<LocalSettings> {
   const tx = db.transaction(STORE_META, "readonly");
   const row = await txPromise(tx.objectStore(STORE_META).get("settings"));
   if (!row) return defaultSettings();
+  const keys = getNormalizedApiKeys(row);
   return {
-    apiKey: String(row.apiKey || ""),
+    apiKey: keys[0] || "",
+    apiKeys: keys,
     models: {
       fast: row.models?.fast || DEFAULT_LOCAL_MODELS.fast,
       deep: row.models?.deep || DEFAULT_LOCAL_MODELS.deep,
@@ -76,8 +80,15 @@ export async function getLocalSettings(): Promise<LocalSettings> {
 
 export async function saveLocalSettings(patch: Partial<LocalSettings>): Promise<LocalSettings> {
   const cur = await getLocalSettings();
+  const nextKeys =
+    patch.apiKeys !== undefined
+      ? getNormalizedApiKeys({ apiKey: "", apiKeys: patch.apiKeys })
+      : patch.apiKey !== undefined
+        ? getNormalizedApiKeys({ apiKey: patch.apiKey, apiKeys: [] })
+        : getNormalizedApiKeys(cur);
   const next: LocalSettings = {
-    apiKey: patch.apiKey !== undefined ? patch.apiKey : cur.apiKey,
+    apiKey: nextKeys[0] || "",
+    apiKeys: nextKeys,
     models: {
       fast: patch.models?.fast ?? cur.models.fast,
       deep: patch.models?.deep ?? cur.models.deep,

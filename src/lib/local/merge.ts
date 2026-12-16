@@ -1,4 +1,4 @@
-import type { GlanBackupPayload, LocalNotebook, LocalSettings } from "./types";
+import { getNormalizedApiKeys, type GlanBackupPayload, type LocalNotebook, type LocalSettings } from "./types.ts";
 
 /**
  * Pure two-way merge between local IndexedDB data and remote Google Drive backup.
@@ -37,8 +37,11 @@ function mergeSettings(a: LocalSettings, b: LocalSettings): LocalSettings {
   const bTs = b?.updatedAt || 0;
   const newer = aTs >= bTs ? a : b;
   const older = aTs >= bTs ? b : a;
+  const newerKeys = getNormalizedApiKeys(newer);
+  const keys = newerKeys.length > 0 ? newerKeys : getNormalizedApiKeys(older);
   return {
-    apiKey: newer.apiKey || older.apiKey || "",
+    apiKey: keys[0] || "",
+    apiKeys: keys,
     models: {
       fast: newer.models?.fast || older.models?.fast || "",
       deep: newer.models?.deep || older.models?.deep || "",
