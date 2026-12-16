@@ -2,6 +2,14 @@ import { type Content } from "@google/genai";
 import { generateJson } from "./client";
 import type { TutorLanguage } from "@/lib/types";
 
+export interface DiagnosticProfile {
+  score: number;
+  total: number;
+  masteredTopics: string[];
+  weakTopics: string[];
+  details?: { topic: string; difficulty: string; correct: boolean; unsure: boolean }[];
+}
+
 export interface GeneratedSyllabus {
   suggestedTitle: string;
   modules: {
@@ -13,6 +21,7 @@ export interface GeneratedSyllabus {
       keyPoints: string[];
       sectionIds: string[];
       masteryCriteria: string;
+      preMastered?: boolean;
     }[];
   }[];
 }
@@ -58,6 +67,11 @@ const SYLLABUS_SCHEMA = {
                   description:
                     "Hidden grading rubric describing specifically what the student must explain, solve, or draw to prove mastery of this checkpoint.",
                 },
+                preMastered: {
+                  type: "boolean",
+                  description:
+                    "Set true ONLY if a diagnostic pre-test was provided and the student clearly demonstrated mastery of this exact foundational concept already. Otherwise false.",
+                },
               },
               required: ["title", "objective", "keyPoints", "sectionIds", "masteryCriteria"],
             },
@@ -73,8 +87,9 @@ const SYLLABUS_SCHEMA = {
 export async function generateSyllabus(opts: {
   language: TutorLanguage;
   sections: { id: string; sourceName: string; title: string; content: string }[];
+  diagnostic?: DiagnosticProfile;
 }): Promise<{ syllabus: GeneratedSyllabus; model: string }> {
-  const { language, sections } = opts;
+  const { language, sections, diagnostic } = opts;
   if (sections.length === 0) {
     throw new Error("No ready source sections to build a roadmap from.");
   }
@@ -93,6 +108,16 @@ export async function generateSyllabus(opts: {
     .join("\n\n---\n\n")
     .slice(0, 120_000);
 
+  const diagnosticInstruction = diagnostic
+    ? `\n\nADAPTIVE DIAGNOSTIC PRE-TEST RESULTS (${diagnostic.score}/${diagnostic.total} correct):
+- Topics the learner ALREADY understands: ${diagnostic.masteredTopics.length > 0 ? diagnostic.masteredTopics.join(", ") : "(none yet)"}
+- Topics the learner NEEDS TO LEARN / STRUGGLED WITH: ${diagnostic.weakTopics.length > 0 ? diagnostic.weakTopics.join(", ") : "(none — ready for deeper mastery & edge cases)"}
+How to adapt the roadmap:
+- For foundational checkpoints whose concept is clearly covered by the already-understood topics above, set \`preMastered: true\` so the learner can jump right past basics they already know (while keeping them in the roadmap for reference).
+- NEVER mark every checkpoint \`preMastered: true\` — keep at least 2 unmastered checkpoints focused on deeper understanding, weak topics, or advanced applications!
+- Break weak / unfamiliar topics into smaller, extra-clear sequential checkpoints.`
+    : "";
+
   const systemInstruction = `You are a master curriculum designer for a Socratic tutoring system (like Astra AI).
 Break the student's study sources into a clear, sequential Learning Roadmap made of Modules and small, atomic Checkpoints.
 
@@ -102,7 +127,7 @@ Rules:
 - Total checkpoints across all modules should match the breadth of the material: usually 4 to 12 checkpoints (minimum 2 for very short notes, max 15 for large documents).
 - Every checkpoint MUST reference at least one valid [SECTION_ID] from the input in its sectionIds array.
 - Every checkpoint MUST have a specific, verifiable masteryCriteria rubric (e.g., "Student can state the formula, identify u and g(x) in a composite function, and compute the derivative of a new example without hints").
-- ${langRule}`;
+- ${langRule}${diagnosticInstruction}`;
 
   const contents: Content[] = [
     {
@@ -138,6 +163,7 @@ Rules:
             keyPoints: (c.keyPoints || []).slice(0, 6).map((k) => String(k).trim()).filter(Boolean),
             sectionIds: refs.length > 0 ? refs : [fallbackId],
             masteryCriteria: (c.masteryCriteria || c.objective).trim(),
+            preMastered: Boolean(diagnostic && c.preMastered),
           };
         }),
     }))

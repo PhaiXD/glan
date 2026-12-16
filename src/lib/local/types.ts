@@ -116,6 +116,14 @@ export interface LocalQuizAttempt {
   createdAt: number;
 }
 
+export interface LocalPretestResult {
+  score: number;
+  total: number;
+  masteredTopics: string[];
+  weakTopics: string[];
+  completedAt: number;
+}
+
 export interface LocalNotebook {
   id: string;
   title: string;
@@ -124,6 +132,7 @@ export interface LocalNotebook {
   syllabusStatus: "none" | "generating" | "ready" | "error";
   syllabusError: string | null;
   activeCheckpointId: string | null;
+  pretestResult?: LocalPretestResult | null;
   sources: LocalSource[];
   modules: LocalModule[];
   checkpoints: LocalCheckpoint[];

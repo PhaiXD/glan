@@ -78,6 +78,22 @@ const en = {
   "roadmap.goTo": "Go to this step",
   "roadmap.complete": "Roadmap complete! 🎉",
 
+  // pretest
+  "pretest.title": "Quick Diagnostic Pre-Test",
+  "pretest.subtitle": "Answer a few short questions so GLAN can tailor your roadmap to what you already know.",
+  "pretest.loading": "Preparing your diagnostic pre-test…",
+  "pretest.skip": "Skip pre-test (start from basics)",
+  "pretest.unsure": "I don't know this yet",
+  "pretest.next": "Next",
+  "pretest.finish": "Build my tailored roadmap",
+  "pretest.score": "Diagnostic score: {score} / {total}",
+  "pretest.strong": "Already familiar:",
+  "pretest.focus": "We'll focus on:",
+  "pretest.building": "Personalizing your roadmap…",
+  "pretest.diff.basic": "Basic",
+  "pretest.diff.intermediate": "Intermediate",
+  "pretest.diff.advanced": "Advanced",
+
   // chat
   "chat.placeholder": "Answer or ask anything…",
   "chat.send": "Send",
@@ -263,6 +279,22 @@ const th: Partial<Record<MessageKey, string>> = {
   "roadmap.review": "ทบทวนขั้นนี้",
   "roadmap.goTo": "ไปยังขั้นนี้",
   "roadmap.complete": "เรียนครบทุกขั้นแล้ว! 🎉",
+
+  // pretest
+  "pretest.title": "แบบทดสอบก่อนเรียน (Pre-Test)",
+  "pretest.subtitle": "ตอบคำถามสั้น ๆ เพื่อเช็กพื้นฐานก่อนสร้างแผนการเรียนที่เหมาะกับระดับของคุณ",
+  "pretest.loading": "กำลังสร้างแบบทดสอบก่อนเรียน…",
+  "pretest.skip": "ข้ามการทดสอบ (เริ่มจากพื้นฐาน)",
+  "pretest.unsure": "ยังไม่รู้เรื่องนี้เลย",
+  "pretest.next": "ถัดไป",
+  "pretest.finish": "สร้างแผนการเรียนตามผลทดสอบ",
+  "pretest.score": "ผลทดสอบก่อนเรียน: {score} / {total}",
+  "pretest.strong": "เรื่องที่มีพื้นฐานแล้ว:",
+  "pretest.focus": "เรื่องที่จะเน้นให้:",
+  "pretest.building": "กำลังปรับแผนการเรียนให้เหมาะกับคุณ…",
+  "pretest.diff.basic": "พื้นฐาน",
+  "pretest.diff.intermediate": "ปานกลาง",
+  "pretest.diff.advanced": "ขั้นสูง",
 
   "chat.placeholder": "ตอบหรือถามอะไรก็ได้…",
   "chat.send": "ส่ง",

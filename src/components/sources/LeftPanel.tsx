@@ -18,12 +18,15 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/lib/i18n/provider";
 import { useWorkspace } from "@/components/workspace/WorkspaceContext";
-import { getVisualState, type StoredCheckpointStatus } from "@/lib/tutor/state";
+import { getFrontierCheckpoint, getVisualState, type StoredCheckpointStatus } from "@/lib/tutor/state";
 import { aiHeaders } from "@/lib/local/aiFetch";
 import { clientId } from "@/lib/local/db";
+import type { DiagnosticProfile } from "@/lib/gemini/syllabus";
 import type { LocalCheckpoint, LocalModule, LocalSource } from "@/lib/local/types";
+import type { ChatMessage } from "@/lib/types";
 import { AddSourceModal } from "./AddSourceModal";
 import { SourceViewerModal } from "./SourceViewerModal";
+import { PretestModal } from "./PretestModal";
 
 export function LeftPanel() {
   const { t } = useI18n();
@@ -34,6 +37,7 @@ export function LeftPanel() {
   const [buildingRoadmap, setBuildingRoadmap] = useState(false);
   const [roadmapErr, setRoadmapErr] = useState("");
   const [testOutTarget, setTestOutTarget] = useState<LocalCheckpoint | null>(null);
+  const [showPretest, setShowPretest] = useState(false);
 
   const readySources = notebook.sources.filter((s) => s.status === "ready");
   const totalCp = notebook.checkpoints.length;
@@ -60,9 +64,15 @@ export function LeftPanel() {
     }));
   }
 
-  async function buildRoadmap(confirmRegenerate = false) {
+  function startRoadmapFlow(confirmRegenerate = false) {
     if (buildingRoadmap) return;
     if (confirmRegenerate && totalCp > 0 && !window.confirm(t("roadmap.regenerateConfirm"))) return;
+    setShowPretest(true);
+  }
+
+  async function buildRoadmap(diagnostic?: DiagnosticProfile) {
+    if (buildingRoadmap) return;
+    setShowPretest(false);
 
     const sections = readySources.flatMap((src) =>
       src.sections.map((sec) => ({
@@ -81,7 +91,7 @@ export function LeftPanel() {
       const res = await fetch("/api/ai/syllabus", {
         method: "POST",
         headers,
-        body: JSON.stringify({ language: notebook.language, sections }),
+        body: JSON.stringify({ language: notebook.language, sections, diagnostic }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -92,6 +102,7 @@ export function LeftPanel() {
       const modules: LocalModule[] = [];
       const checkpoints: LocalCheckpoint[] = [];
       let globalIdx = 0;
+      const now = Number(body.generatedAt || 0);
 
       for (let mi = 0; mi < (body.modules || []).length; mi++) {
         const m = body.modules[mi];
@@ -103,6 +114,7 @@ export function LeftPanel() {
           summary: m.summary || "",
         });
         for (const cp of m.checkpoints || []) {
+          const isPreMastered = Boolean(diagnostic && cp.preMastered);
           checkpoints.push({
             id: clientId(),
             moduleId: modId,
@@ -112,26 +124,55 @@ export function LeftPanel() {
             keyPoints: cp.keyPoints || [],
             sectionIds: cp.sectionIds || [],
             sealedMastery: cp.sealedMastery || "",
-            status: "pending",
+            status: isPreMastered ? "mastered" : "pending",
             attempts: 0,
-            masteredAt: null,
+            masteredAt: isPreMastered ? now : null,
           });
         }
       }
 
-      const firstCpId = checkpoints[0]?.id ?? null;
+      const frontier = getFrontierCheckpoint(
+        checkpoints.map((c) => ({ id: c.id, idx: c.idx, status: c.status as StoredCheckpointStatus })),
+      );
+      const firstActiveId = frontier?.id ?? checkpoints[0]?.id ?? null;
       const isDefaultTitle =
         notebook.title === "Untitled notebook" || notebook.title === "สมุดไม่มีชื่อ";
+
+      const pretestMsg: ChatMessage | null = diagnostic
+        ? {
+            id: clientId(),
+            notebookId: notebook.id,
+            checkpointId: firstActiveId,
+            role: "system",
+            kind: "event",
+            content:
+              notebook.language === "th"
+                ? `ผลแบบทดสอบก่อนเรียน: ${diagnostic.score}/${diagnostic.total} — ปรับแผนการเรียนให้เหมาะกับพื้นฐานของคุณแล้ว`
+                : `Pre-test complete (${diagnostic.score}/${diagnostic.total}) — your roadmap has been tailored to your current level.`,
+            meta: { event: "pretest", score: diagnostic.score, total: diagnostic.total },
+            createdAt: now,
+          }
+        : null;
 
       await mutateNotebook((prev) => ({
         ...prev,
         title: isDefaultTitle && body.suggestedTitle ? body.suggestedTitle : prev.title,
         syllabusStatus: "ready",
         syllabusError: null,
+        pretestResult: diagnostic
+          ? {
+              score: diagnostic.score,
+              total: diagnostic.total,
+              masteredTopics: diagnostic.masteredTopics,
+              weakTopics: diagnostic.weakTopics,
+              completedAt: now,
+            }
+          : null,
         modules,
         checkpoints,
-        activeCheckpointId: firstCpId,
+        activeCheckpointId: firstActiveId,
         activeCheck: null,
+        messages: pretestMsg ? [...prev.messages, pretestMsg] : prev.messages,
       }));
     } catch (e) {
       setRoadmapErr((e as Error)?.message || t("common.error"));
@@ -234,7 +275,7 @@ export function LeftPanel() {
           {readySources.length > 0 && totalCp > 0 && (
             <button
               type="button"
-              onClick={() => void buildRoadmap(true)}
+              onClick={() => startRoadmapFlow(true)}
               disabled={buildingRoadmap}
               title={t("roadmap.regenerate")}
               className="w-8 h-8 rounded-full hover:bg-panel-2 flex items-center justify-center text-muted hover:text-ink cursor-pointer"
@@ -266,7 +307,7 @@ export function LeftPanel() {
               {readySources.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => void buildRoadmap(false)}
+                  onClick={() => startRoadmapFlow(false)}
                   className="h-10 px-4 rounded-full bg-accent text-white text-xs font-medium inline-flex items-center gap-1.5 shadow-xs hover:opacity-95 cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
@@ -332,6 +373,22 @@ export function LeftPanel() {
 
       {showAdd && <AddSourceModal onClose={() => setShowAdd(false)} onAdded={addSource} />}
       {viewingSource && <SourceViewerModal source={viewingSource} onClose={() => setViewingSource(null)} />}
+      {showPretest && (
+        <PretestModal
+          language={notebook.language}
+          sections={readySources.flatMap((src) =>
+            src.sections.map((sec) => ({
+              id: sec.id,
+              sourceName: src.name,
+              title: sec.title,
+              content: sec.content,
+            })),
+          )}
+          onClose={() => setShowPretest(false)}
+          onSkipPretest={() => void buildRoadmap(undefined)}
+          onComplete={(diag) => void buildRoadmap(diag)}
+        />
+      )}
 
       {testOutTarget && (
         <div

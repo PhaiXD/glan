@@ -18,6 +18,24 @@ const bodySchema = z.object({
       }),
     )
     .min(1),
+  diagnostic: z
+    .object({
+      score: z.number().int().min(0),
+      total: z.number().int().min(1),
+      masteredTopics: z.array(z.string()).default([]),
+      weakTopics: z.array(z.string()).default([]),
+      details: z
+        .array(
+          z.object({
+            topic: z.string(),
+            difficulty: z.string(),
+            correct: z.boolean(),
+            unsure: z.boolean(),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
 });
 
 export async function POST(req: Request) {
@@ -32,9 +50,16 @@ export async function POST(req: Request) {
       const { syllabus } = await generateSyllabus({
         language: parsed.data.language,
         sections: parsed.data.sections,
+        diagnostic: parsed.data.diagnostic,
       });
 
-      // Seal hidden masteryCriteria before returning to the browser
+      // Guarantee at least the last checkpoint stays unmastered so the learner always has something to learn
+      const allCps = syllabus.modules.flatMap((m) => m.checkpoints);
+      const allMarkedMastered = allCps.length > 0 && allCps.every((c) => c.preMastered);
+      if (allMarkedMastered) {
+        allCps[allCps.length - 1].preMastered = false;
+      }
+
       const sealedModules = syllabus.modules.map((m) => ({
         title: m.title,
         summary: m.summary,
@@ -43,6 +68,7 @@ export async function POST(req: Request) {
           objective: cp.objective,
           keyPoints: cp.keyPoints,
           sectionIds: cp.sectionIds,
+          preMastered: Boolean(cp.preMastered),
           sealedMastery: sealPayload<SealedMasterySecret>({ masteryCriteria: cp.masteryCriteria }),
         })),
       }));
@@ -50,6 +76,7 @@ export async function POST(req: Request) {
       return NextResponse.json({
         suggestedTitle: syllabus.suggestedTitle,
         modules: sealedModules,
+        generatedAt: Date.now(),
       });
     });
   } catch (err) {
